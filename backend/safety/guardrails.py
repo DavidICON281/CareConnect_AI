@@ -24,6 +24,8 @@ EMERGENCY_PHRASES = [
     "this is an emergency",
 ]
 
+WELLBEING_QUESTION = "Are you safe now? Has help arrived?"
+
 
 def detect_emergency(message: str) -> bool:
     """Return True if the message contains a clear emergency phrase. This check uses no AI."""
@@ -60,6 +62,37 @@ async def check_message(message: str) -> SafetyCheck:
     """Ask the safety checker about the newest message only, before the main agent runs."""
     result = await Runner.run(safety_checker, message)
     return result.final_output_as(SafetyCheck)
+
+
+# ---------- After an emergency: is the user safe now? ----------
+
+class WellbeingAnswer(BaseModel):
+    """Whether the user's reply after an emergency says they are safe."""
+
+    status: Literal["safe", "not_safe", "unclear"]
+    reason: str
+
+
+wellbeing_checker = Agent(
+    name="Wellbeing checker",
+    instructions=(
+        "An older adult recently had an emergency alert. They were asked a question about whether "
+        "they are safe, and you are given their reply. Choose:\n"
+        "- safe: they say yes, they are safe, fine or OK, or that help has arrived. "
+        "Short answers such as 'yes', 'yeah', 'I'm OK' or 'Susan is here' mean safe.\n"
+        "- not_safe: they say no, or that they are still hurt, unwell, on the floor or need help.\n"
+        "- unclear: the reply does not answer the question, for example a different request."
+    ),
+    model=MODEL_NAME,
+    output_type=WellbeingAnswer,
+)
+
+
+async def check_wellbeing(message: str) -> WellbeingAnswer:
+    """Ask whether the user's reply to the safety question says they are safe."""
+    prompt = f"Question asked:\n{WELLBEING_QUESTION}\n\nTheir reply:\n{message}"
+    result = await Runner.run(wellbeing_checker, prompt)
+    return result.final_output_as(WellbeingAnswer)
 
 
 # ---------- Output check: what the agent says back ----------

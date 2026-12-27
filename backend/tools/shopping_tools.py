@@ -23,31 +23,43 @@ def get_shopping_list(ctx: RunContextWrapper[CareContext]) -> str:
 def add_shopping_item(
     ctx: RunContextWrapper[CareContext], name: str, quantity: str | None = None
 ) -> str:
-    """Add one item to the user's shopping list. Call it once for each item.
+    """Add one item to the user's shopping list, unless it is already there. Call it once for each item.
 
     Args:
         name: The item, for example "milk".
         quantity: How much, if the user said, for example "2 pints".
     """
+    item_name = name.strip().lower()
     with SessionLocal() as session:
-        item = add_shopping_record(session, ctx.context.user_id, name.strip().lower(), quantity)
+        existing = [i for i in get_shopping_items(session, ctx.context.user_id) if i.name.lower() == item_name]
+        if existing:
+            return f"{item_name} is already on the shopping list, so it was not added again."
+        item = add_shopping_record(session, ctx.context.user_id, item_name, quantity)
     return f"Added {item.name} to the shopping list."
 
 
 @function_tool
 def remove_shopping_item(ctx: RunContextWrapper[CareContext], name: str) -> str:
-    """Take one item off the user's shopping list, for example when it has been bought.
+    """Take an item off the user's shopping list, for example when it has been bought.
 
     Args:
         name: The item to remove, for example "milk".
     """
+    item_name = name.strip().lower()
     with SessionLocal() as session:
         items = get_shopping_items(session, ctx.context.user_id)
-        matches = [i for i in items if name.strip().lower() in i.name.lower()]
-        if not matches:
+
+        exact = [i for i in items if i.name.lower() == item_name]
+        if exact:
+            for item in exact:
+                remove_shopping_record(session, item)
+            return f"Removed {item_name} from the shopping list."
+
+        partial = [i for i in items if item_name in i.name.lower()]
+        if not partial:
             return f"'{name}' is not on the shopping list."
-        if len(matches) > 1:
-            names = ", ".join(i.name for i in matches)
+        if len(partial) > 1:
+            names = ", ".join(i.name for i in partial)
             return f"More than one match: {names}. Ask the user which one to remove."
-        remove_shopping_record(session, matches[0])
-    return f"Removed {matches[0].name} from the shopping list."
+        remove_shopping_record(session, partial[0])
+        return f"Removed {partial[0].name} from the shopping list."

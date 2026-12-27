@@ -1,10 +1,12 @@
-"""Alerts family members when the user may need urgent help."""
+"""Alerts family members when the user may need urgent help, and keeps track of open emergencies."""
+
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database.connection import SessionLocal
-from backend.database.models import FamilyContact
+from backend.database.models import EmergencyEvent, FamilyContact
 from backend.database.queries import log_call
 from backend.services.sms_service import send_sms
 
@@ -23,18 +25,42 @@ def get_emergency_contacts(session: Session, user_id: int) -> list[FamilyContact
     return list(session.scalars(statement))
 
 
+def get_open_emergency(session: Session, user_id: int) -> EmergencyEvent | None:
+    """Return the user's latest emergency that has not been resolved yet, or None."""
+    statement = (
+        select(EmergencyEvent)
+        .where(EmergencyEvent.user_id == user_id, EmergencyEvent.resolved_at.is_(None))
+        .order_by(EmergencyEvent.started_at.desc())
+    )
+    return session.scalars(statement).first()
+
+
+def resolve_emergencies(session: Session, user_id: int) -> int:
+    """Mark all of the user's open emergencies as resolved, and return how many were closed."""
+    statement = select(EmergencyEvent).where(
+        EmergencyEvent.user_id == user_id, EmergencyEvent.resolved_at.is_(None)
+    )
+    open_events = list(session.scalars(statement))
+    for event in open_events:
+        event.resolved_at = datetime.now()
+    session.commit()
+    return len(open_events)
+
+
 def start_emergency_alert(user_id: int, user_name: str) -> list[dict]:
-    """Text every emergency contact and return the list of people to call, in order."""
+    """Record the emergency, text every emergency contact, and return the list of people to call."""
     alert = (
         f"CareConnect alert: {user_name} may need urgent help. "
         "They have been told to call 999. Please check on them now."
     )
     call_list = []
     with SessionLocal() as session:
+        session.add(EmergencyEvent(user_id=user_id))
         for contact in get_emergency_contacts(session, user_id):
             send_sms(contact.phone_number, alert)
             log_call(session, user_id, contact.id)
             call_list.append({"name": contact.name, "phone": contact.phone_number})
+        session.commit()
 
     if not call_list:
         return []

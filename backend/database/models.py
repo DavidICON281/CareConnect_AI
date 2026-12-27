@@ -141,3 +141,14 @@ class CommunicationLog(Base):
     status: Mapped[str] = mapped_column(String(10))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class EmergencyEvent(Base):
+    """An emergency alert. It stays open until the user says they are safe."""
+
+    __tablename__ = "emergency_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)

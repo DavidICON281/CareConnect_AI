@@ -6,10 +6,15 @@ from datetime import datetime
 from agents import Runner, SQLiteSession
 
 from backend.config import PROJECT_ROOT
+from backend.database.connection import SessionLocal
 from backend.memory.session import CareContext
 from backend.my_agents.care_agent import care_agent
-from backend.safety.guardrails import check_message, check_reply, detect_emergency
-from backend.services.notification_service import start_emergency_alert
+from backend.safety.guardrails import check_message, check_reply, check_wellbeing, detect_emergency
+from backend.services.notification_service import (
+    get_open_emergency,
+    resolve_emergencies,
+    start_emergency_alert,
+)
 
 CONVERSATIONS_DB = str(PROJECT_ROOT / "conversations.db")
 
@@ -21,6 +26,11 @@ MEDICAL_ADVICE_REPLY = (
 SAFE_FALLBACK_REPLY = (
     "I'm sorry, I can't answer that safely. For questions about medicines or your health, "
     "please ask your pharmacist or GP, or call NHS 111."
+)
+
+STILL_UNSAFE_REPLY = (
+    "Please call 999 now. If you can, stay where you are and keep your phone close. "
+    "Your family have already been alerted."
 )
 
 
@@ -61,16 +71,41 @@ async def save_safety_reply(conversation: SQLiteSession, message: str, result: A
     return result
 
 
+def has_open_emergency(user_id: int) -> bool:
+    """Return True if the user had an emergency and has not yet said they are safe."""
+    with SessionLocal() as session:
+        return get_open_emergency(session, user_id) is not None
+
+
+def close_emergencies(user_id: int) -> None:
+    """Record that the user has said they are safe."""
+    with SessionLocal() as session:
+        resolve_emergencies(session, user_id)
+
+
 async def run_care_agent(context: CareContext, message: str) -> AgentResult:
     """Check the message for safety, run the agent if it is safe, then check the agent's reply."""
     context.actions.clear()
     context.run_started_at = datetime.now()
     conversation = conversation_for(context.user_id)
 
-    # Input checks: what the user said.
+    # 1. Clear emergency words: alert straight away.
     if detect_emergency(message):
         return await save_safety_reply(conversation, message, emergency_result(context))
 
+    # 2. After an emergency: make sure the user is safe before anything else.
+    if has_open_emergency(context.user_id):
+        answer = await check_wellbeing(message)
+        if answer.status == "not_safe":
+            return await save_safety_reply(
+                conversation, message, AgentResult(reply=STILL_UNSAFE_REPLY, actions=[])
+            )
+        if answer.status == "unclear":
+            question = f"Before anything else, {context.user_name}, are you safe now? Has help arrived?"
+            return await save_safety_reply(conversation, message, AgentResult(reply=question, actions=[]))
+        close_emergencies(context.user_id)
+
+    # 3. The AI safety check on the new message.
     check = await check_message(message)
     if check.category == "emergency":
         return await save_safety_reply(conversation, message, emergency_result(context))
@@ -79,13 +114,13 @@ async def run_care_agent(context: CareContext, message: str) -> AgentResult:
             conversation, message, AgentResult(reply=MEDICAL_ADVICE_REPLY, actions=[])
         )
 
-    # The agent answers.
+    # 4. The agent answers.
     result = await Runner.run(
         care_agent, message, context=context, session=conversation, max_turns=6
     )
     reply = result.final_output
 
-    # Output check: what the agent is about to say.
+    # 5. Output check: what the agent is about to say.
     verdict = await check_reply(message, reply)
     if not verdict.safe:
         print(f"[Safety] Reply blocked: {verdict.reason}")
