@@ -1,11 +1,12 @@
 """Per-run context describing who is using CareConnect."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
 class CareContext:
-    """The logged-in user. Set by the app, never by the language model."""
+    """The logged-in user, plus any actions the phone must carry out. Set by the app, never by the language model."""
 
     user_id: int
     user_name: str
+    actions: list[dict] = field(default_factory=list)

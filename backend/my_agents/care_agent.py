@@ -8,6 +8,7 @@ from backend.config import MODEL_NAME
 from backend.memory.session import CareContext
 from backend.prompts.instructions import CARE_AGENT_INSTRUCTIONS
 from backend.tools.appointment_tools import add_appointment, get_appointments
+from backend.tools.call_tools import call_contact
 from backend.tools.contact_tools import find_contact, list_contacts
 from backend.tools.medication_tools import get_medication_schedule
 from backend.tools.shopping_tools import add_shopping_item, get_shopping_list, remove_shopping_item
@@ -30,6 +31,7 @@ care_agent = Agent[CareContext](
     tools=[
         list_contacts,
         find_contact,
+        call_contact,
         get_medication_schedule,
         get_appointments,
         add_appointment,
