@@ -265,3 +265,28 @@ def update_preferences(session: Session, preferences: Preference, changes: dict)
         setattr(preferences, field, value)
     session.commit()
     return preferences
+
+    # ---------- Contacts: change and remove ----------
+
+def get_contact(session: Session, user_id: int, contact_id: int) -> FamilyContact | None:
+    """Return one of the user's contacts, or None if it is not theirs or does not exist."""
+    statement = select(FamilyContact).where(
+        FamilyContact.id == contact_id, FamilyContact.user_id == user_id
+    )
+    return session.scalar(statement)
+
+
+def update_contact(session: Session, contact: FamilyContact, changes: dict) -> FamilyContact:
+    """Change only the given details. A new phone number must be verified again."""
+    if "phone_number" in changes and changes["phone_number"] != contact.phone_number:
+        contact.is_verified = False
+    for field, value in changes.items():
+        setattr(contact, field, value)
+    session.commit()
+    return contact
+
+
+def delete_contact(session: Session, contact: FamilyContact) -> None:
+    """Remove a contact from the user's list."""
+    session.delete(contact)
+    session.commit()

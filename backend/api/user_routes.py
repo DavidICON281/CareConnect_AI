@@ -24,8 +24,10 @@ from backend.database.queries import (
     add_shopping_item,
     clear_shopping_list,
     delete_appointment,
+    delete_contact,
     get_appointment,
     get_appointments,
+    get_contact,
     get_contacts,
     get_medication,
     get_medications,
@@ -35,6 +37,7 @@ from backend.database.queries import (
     remove_shopping_item,
     stop_medication,
     update_appointment,
+    update_contact,
     update_medication,
     update_preferences,
     update_profile,
@@ -52,6 +55,14 @@ def clean_time(raw: str) -> str:
             status_code=422, detail=f"'{raw}' is not a valid time. Use 24-hour format, like 09:00."
         )
     return time
+
+
+def clean_phone(raw: str) -> str:
+    """Check a UK phone number, or stop with a clear message."""
+    phone = normalise_uk_phone(raw)
+    if phone is None:
+        raise HTTPException(status_code=422, detail="Please enter a valid UK phone number.")
+    return phone
 
 
 # ---------- Profile (page 1) ----------
@@ -102,6 +113,15 @@ class ContactIn(BaseModel):
     phone_number: str = Field(min_length=7, max_length=20)
 
 
+class ContactUpdate(BaseModel):
+    """Changes to a contact. Only the fields that are sent are changed."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    relationship: str | None = Field(default=None, min_length=1, max_length=50)
+    phone_number: str | None = Field(default=None, min_length=7, max_length=20)
+    emergency_order: int | None = Field(default=None, ge=1, le=10)
+
+
 class ContactOut(BaseModel):
     """A contact shown back on screen. The phone number is not included."""
 
@@ -109,6 +129,7 @@ class ContactOut(BaseModel):
     name: str
     relationship: str
     is_verified: bool
+    emergency_order: int | None
 
 
 def to_contact_out(contact: FamilyContact) -> ContactOut:
@@ -118,7 +139,16 @@ def to_contact_out(contact: FamilyContact) -> ContactOut:
         name=contact.name,
         relationship=contact.relationship_type,
         is_verified=contact.is_verified,
+        emergency_order=contact.emergency_order,
     )
+
+
+def find_my_contact(db: Session, user: User, contact_id: int) -> FamilyContact:
+    """Return one of the user's contacts, or stop with 404 if it is not found."""
+    contact = get_contact(db, user.id, contact_id)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found.")
+    return contact
 
 
 @router.get("/contacts", response_model=list[ContactOut])
@@ -134,12 +164,36 @@ def add_my_contact(
     body: ContactIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> ContactOut:
     """Add a contact for the logged-in user."""
-    phone = normalise_uk_phone(body.phone_number)
-    if phone is None:
-        raise HTTPException(status_code=422, detail="Please enter a valid UK phone number.")
-
-    contact = add_contact(db, user.id, body.name.strip(), body.relationship.strip().lower(), phone)
+    contact = add_contact(
+        db, user.id, body.name.strip(), body.relationship.strip().lower(), clean_phone(body.phone_number)
+    )
     return to_contact_out(contact)
+
+
+@router.patch("/contacts/{contact_id}", response_model=ContactOut)
+def change_my_contact(
+    contact_id: int,
+    body: ContactUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ContactOut:
+    """Change a contact, for example a new phone number or emergency call order."""
+    contact = find_my_contact(db, user, contact_id)
+    changes = body.model_dump(exclude_unset=True)
+    if "relationship" in changes:
+        changes["relationship_type"] = changes.pop("relationship").strip().lower()
+    if changes.get("phone_number"):
+        changes["phone_number"] = clean_phone(changes["phone_number"])
+    return to_contact_out(update_contact(db, contact, changes))
+
+
+@router.delete("/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_my_contact(
+    contact_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> None:
+    """Remove a contact from the logged-in user's list."""
+    contact = find_my_contact(db, user, contact_id)
+    delete_contact(db, contact)
 
 
 # ---------- Medications (page 3) ----------
