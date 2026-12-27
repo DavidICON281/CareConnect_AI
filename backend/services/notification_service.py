@@ -1,4 +1,4 @@
-"""Alerts family members when the user may need urgent help, and keeps track of open emergencies."""
+"""Sends reminders to the user, alerts family members, and keeps track of open emergencies."""
 
 from datetime import datetime
 
@@ -10,6 +10,19 @@ from backend.database.models import EmergencyEvent, FamilyContact
 from backend.database.queries import log_call
 from backend.services.sms_service import send_sms
 
+
+# ---------- Messages to the user ----------
+
+def notify_user(user_name: str, text: str) -> None:
+    """Deliver a reminder or message to the user.
+
+    Demo mode: the message is printed. The voice service and the mobile app will speak
+    it and show it on the phone later, without any other part of the system changing.
+    """
+    print(f"🔔 [To {user_name}] {text}")
+
+
+# ---------- Family contacts ----------
 
 def get_emergency_contacts(session: Session, user_id: int) -> list[FamilyContact]:
     """Return the user's verified emergency contacts, in the order they should be called."""
@@ -24,6 +37,18 @@ def get_emergency_contacts(session: Session, user_id: int) -> list[FamilyContact
     )
     return list(session.scalars(statement))
 
+
+def alert_carer(session: Session, user_id: int, text: str) -> str | None:
+    """Text the first emergency contact about a non-urgent concern, and return their name."""
+    contacts = get_emergency_contacts(session, user_id)
+    if not contacts:
+        return None
+    carer = contacts[0]
+    send_sms(carer.phone_number, text)
+    return carer.name
+
+
+# ---------- Emergencies ----------
 
 def get_open_emergency(session: Session, user_id: int) -> EmergencyEvent | None:
     """Return the user's latest emergency that has not been resolved yet, or None."""

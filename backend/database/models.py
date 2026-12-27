@@ -83,6 +83,21 @@ class MedicationSchedule(Base):
     medication: Mapped["Medication"] = relationship(back_populates="schedules")
 
 
+class MedicationLog(Base):
+    """One scheduled dose: when it was due, how many reminders were sent, and whether it was confirmed."""
+
+    __tablename__ = "medication_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    medication_id: Mapped[int] = mapped_column(ForeignKey("medications.id"))
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(10), default="reminded")
+    reminder_count: Mapped[int] = mapped_column(default=1)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    family_alerted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class Appointment(Base):
     """A planned appointment, such as a GP or hospital visit."""
 
@@ -96,6 +111,19 @@ class Appointment(Base):
     notes: Mapped[str | None] = mapped_column(String(255))
 
     user: Mapped["User"] = relationship(back_populates="appointments")
+
+
+class Reminder(Base):
+    """A one-off reminder that has been sent, so the same reminder is never sent twice."""
+
+    __tablename__ = "reminders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    ref_id: Mapped[int | None] = mapped_column()
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
 class ShoppingItem(Base):
