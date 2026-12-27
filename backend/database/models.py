@@ -126,6 +126,18 @@ class Reminder(Base):
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
+class Notification(Base):
+    """A reminder or message waiting to be shown and spoken by the user's app."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    text: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class ShoppingItem(Base):
     """One item on the user's shopping list."""
 

@@ -6,20 +6,35 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.database.connection import SessionLocal
-from backend.database.models import EmergencyEvent, FamilyContact
+from backend.database.models import EmergencyEvent, FamilyContact, Notification
 from backend.database.queries import log_call
 from backend.services.sms_service import send_sms
 
 
 # ---------- Messages to the user ----------
 
-def notify_user(user_name: str, text: str) -> None:
-    """Deliver a reminder or message to the user.
-
-    Demo mode: the message is printed. The voice service and the mobile app will speak
-    it and show it on the phone later, without any other part of the system changing.
-    """
+def notify_user(session: Session, user_id: int, user_name: str, text: str) -> None:
+    """Save a reminder or message for the user's app to show and speak, and print it for testing."""
+    session.add(Notification(user_id=user_id, text=text))
+    session.commit()
     print(f"🔔 [To {user_name}] {text}")
+
+
+def get_new_notifications(session: Session, user_id: int) -> list[Notification]:
+    """Return the user's messages that their app has not shown yet, oldest first."""
+    statement = (
+        select(Notification)
+        .where(Notification.user_id == user_id, Notification.delivered_at.is_(None))
+        .order_by(Notification.created_at)
+    )
+    return list(session.scalars(statement))
+
+
+def mark_delivered(session: Session, notifications: list[Notification]) -> None:
+    """Record that these messages have been shown and spoken to the user."""
+    for notification in notifications:
+        notification.delivered_at = datetime.now()
+    session.commit()
 
 
 # ---------- Family contacts ----------

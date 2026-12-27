@@ -28,6 +28,11 @@ def display_name(user: User) -> str:
     return user.preferred_name or user.name
 
 
+def tell_user(session: Session, user: User, text: str) -> None:
+    """Send a message to the user's app."""
+    notify_user(session, user.id, display_name(user), text)
+
+
 def send_once(session: Session, user: User, kind: str, ref_id: int | None, due_at: datetime, text: str) -> None:
     """Send a reminder, unless this exact reminder has already been sent."""
     statement = select(Reminder).where(
@@ -38,7 +43,7 @@ def send_once(session: Session, user: User, kind: str, ref_id: int | None, due_a
     )
     if session.scalars(statement).first() is not None:
         return
-    notify_user(display_name(user), text)
+    tell_user(session, user, text)
     session.add(Reminder(user_id=user.id, kind=kind, ref_id=ref_id, due_at=due_at))
     session.commit()
 
@@ -57,20 +62,20 @@ def medicine_text(medication: Medication) -> str:
 def remind_medicines(session: Session, now: datetime) -> None:
     """Remind users about every medicine that is due at this minute."""
     statement = (
-        select(MedicationSchedule, Medication)
-        .join(Medication)
+        select(Medication)
+        .join(MedicationSchedule)
         .where(MedicationSchedule.time_of_day == now.strftime("%H:%M"), Medication.is_active.is_(True))
     )
-    for schedule, medication in session.execute(statement).all():
+    for medication in session.scalars(statement).all():
         already_logged = session.scalars(
             select(MedicationLog).where(
                 MedicationLog.medication_id == medication.id, MedicationLog.due_at == now
             )
         ).first()
-        if already_logged:
-            continue
         user = session.get(User, medication.user_id)
-        notify_user(display_name(user), medicine_text(medication))
+        if already_logged or user is None:
+            continue
+        tell_user(session, user, medicine_text(medication))
         session.add(MedicationLog(user_id=user.id, medication_id=medication.id, due_at=now))
         session.commit()
 
@@ -80,12 +85,13 @@ def follow_up_medicines(session: Session, now: datetime) -> None:
     for log in session.scalars(select(MedicationLog).where(MedicationLog.status == "reminded")).all():
         medication = session.get(Medication, log.medication_id)
         user = session.get(User, log.user_id)
-        name = display_name(user)
+        if medication is None or user is None:
+            continue
         waited = now - log.due_at
 
         if waited >= ALERT_FAMILY_AFTER:
             text = (
-                f"CareConnect: {name} has not confirmed their {medication.name} due at "
+                f"CareConnect: {display_name(user)} has not confirmed their {medication.name} due at "
                 f"{log.due_at:%H:%M}. You may want to check in with them. This is not an emergency."
             )
             carer = alert_carer(session, user.id, text)
@@ -93,7 +99,7 @@ def follow_up_medicines(session: Session, now: datetime) -> None:
             log.family_alerted = carer is not None
             session.commit()
         elif waited >= REMIND_AGAIN_AFTER and log.reminder_count == 1:
-            notify_user(name, f"Just a gentle reminder: have you taken your {medication.name}?")
+            tell_user(session, user, f"Just a gentle reminder: have you taken your {medication.name}?")
             log.reminder_count = 2
             session.commit()
 
@@ -107,6 +113,8 @@ def remind_appointments(session: Session, now: datetime) -> None:
     )
     for appointment in session.scalars(statement).all():
         user = session.get(User, appointment.user_id)
+        if user is None:
+            continue
         place = f" at {appointment.location}" if appointment.location else ""
         at_time = appointment.starts_at.strftime("%H:%M")
 
@@ -152,6 +160,8 @@ def remind_routine(session: Session, now: datetime) -> None:
     today = now.replace(hour=0, minute=0)
     for preference in session.scalars(select(Preference)).all():
         user = session.get(User, preference.user_id)
+        if user is None:
+            continue
         if preference.daily_briefing_time == time_now:
             send_once(session, user, "briefing", None, today, briefing_text(session, user, now))
         if preference.check_in_time == time_now:
@@ -176,7 +186,10 @@ def start() -> None:
     scheduler = BlockingScheduler()
     scheduler.add_job(run_checks, "cron", second=0)
     print("CareConnect scheduler is running. Press Ctrl + C to stop.")
-    scheduler.start()
+    try:
+        scheduler.start()
+    except KeyboardInterrupt:
+        print("\nScheduler stopped.")
 
 
 if __name__ == "__main__":
