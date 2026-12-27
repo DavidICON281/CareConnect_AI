@@ -126,3 +126,18 @@ class Preference(Base):
     check_in_time: Mapped[str | None] = mapped_column(String(5))
 
     user: Mapped["User"] = relationship(back_populates="preferences")
+
+
+class CommunicationLog(Base):
+    """A message or call made through CareConnect, including drafts waiting for approval."""
+
+    __tablename__ = "communication_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("family_contacts.id"))
+    kind: Mapped[str] = mapped_column(String(10))
+    body: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)

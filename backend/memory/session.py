@@ -1,6 +1,7 @@
 """Per-run context describing who is using CareConnect."""
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 
 @dataclass
@@ -10,3 +11,4 @@ class CareContext:
     user_id: int
     user_name: str
     actions: list[dict] = field(default_factory=list)
+    run_started_at: datetime = field(default_factory=datetime.now)

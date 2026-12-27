@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.database.models import (
     Appointment,
+    CommunicationLog,
     FamilyContact,
     Medication,
     MedicationSchedule,
@@ -56,6 +57,14 @@ def find_contacts(session: Session, user_id: int, search: str) -> list[FamilyCon
     return list(session.scalars(statement))
 
 
+def get_contact(session: Session, user_id: int, contact_id: int) -> FamilyContact | None:
+    """Return one of the user's contacts, or None if it is not theirs or does not exist."""
+    statement = select(FamilyContact).where(
+        FamilyContact.id == contact_id, FamilyContact.user_id == user_id
+    )
+    return session.scalar(statement)
+
+
 def add_contact(
     session: Session, user_id: int, name: str, relationship_type: str, phone_number: str
 ) -> FamilyContact:
@@ -70,6 +79,22 @@ def add_contact(
     session.add(contact)
     session.commit()
     return contact
+
+
+def update_contact(session: Session, contact: FamilyContact, changes: dict) -> FamilyContact:
+    """Change only the given details. A new phone number must be verified again."""
+    if "phone_number" in changes and changes["phone_number"] != contact.phone_number:
+        contact.is_verified = False
+    for field, value in changes.items():
+        setattr(contact, field, value)
+    session.commit()
+    return contact
+
+
+def delete_contact(session: Session, contact: FamilyContact) -> None:
+    """Remove a contact from the user's list."""
+    session.delete(contact)
+    session.commit()
 
 
 # ---------- Medications ----------
@@ -266,27 +291,45 @@ def update_preferences(session: Session, preferences: Preference, changes: dict)
     session.commit()
     return preferences
 
-    # ---------- Contacts: change and remove ----------
 
-def get_contact(session: Session, user_id: int, contact_id: int) -> FamilyContact | None:
-    """Return one of the user's contacts, or None if it is not theirs or does not exist."""
-    statement = select(FamilyContact).where(
-        FamilyContact.id == contact_id, FamilyContact.user_id == user_id
+# ---------- Messages and calls ----------
+
+def create_message_draft(
+    session: Session, user_id: int, contact_id: int, body: str
+) -> CommunicationLog:
+    """Save a text message as a draft. It is not sent until the user approves it."""
+    draft = CommunicationLog(
+        user_id=user_id, contact_id=contact_id, kind="sms", body=body, status="draft"
+    )
+    session.add(draft)
+    session.commit()
+    return draft
+
+
+def get_message_draft(session: Session, user_id: int, draft_id: int) -> CommunicationLog | None:
+    """Return one of the user's unsent drafts, or None if it is not found."""
+    statement = select(CommunicationLog).where(
+        CommunicationLog.id == draft_id,
+        CommunicationLog.user_id == user_id,
+        CommunicationLog.status == "draft",
     )
     return session.scalar(statement)
 
 
-def update_contact(session: Session, contact: FamilyContact, changes: dict) -> FamilyContact:
-    """Change only the given details. A new phone number must be verified again."""
-    if "phone_number" in changes and changes["phone_number"] != contact.phone_number:
-        contact.is_verified = False
-    for field, value in changes.items():
-        setattr(contact, field, value)
+def set_message_status(session: Session, log: CommunicationLog, status: str) -> CommunicationLog:
+    """Record what happened to a message: sent, failed or cancelled."""
+    log.status = status
+    if status == "sent":
+        log.sent_at = datetime.now()
     session.commit()
-    return contact
+    return log
 
 
-def delete_contact(session: Session, contact: FamilyContact) -> None:
-    """Remove a contact from the user's list."""
-    session.delete(contact)
+def log_call(session: Session, user_id: int, contact_id: int) -> CommunicationLog:
+    """Record that a call was started from CareConnect."""
+    log = CommunicationLog(
+        user_id=user_id, contact_id=contact_id, kind="call", status="requested"
+    )
+    session.add(log)
     session.commit()
+    return log
