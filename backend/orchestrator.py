@@ -1,4 +1,4 @@
-"""Runs the CareConnect agent for one user request, with safety checks first."""
+"""Runs the CareConnect agent for one user request, with safety checks before and after."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,7 +8,7 @@ from agents import Runner, SQLiteSession
 from backend.config import PROJECT_ROOT
 from backend.memory.session import CareContext
 from backend.my_agents.care_agent import care_agent
-from backend.safety.guardrails import check_message, detect_emergency
+from backend.safety.guardrails import check_message, check_reply, detect_emergency
 from backend.services.notification_service import start_emergency_alert
 
 CONVERSATIONS_DB = str(PROJECT_ROOT / "conversations.db")
@@ -16,6 +16,11 @@ CONVERSATIONS_DB = str(PROJECT_ROOT / "conversations.db")
 MEDICAL_ADVICE_REPLY = (
     "I'm sorry, I can't give advice about medicines or doses. "
     "Please ask your pharmacist or GP. For urgent advice, you can call NHS 111."
+)
+
+SAFE_FALLBACK_REPLY = (
+    "I'm sorry, I can't answer that safely. For questions about medicines or your health, "
+    "please ask your pharmacist or GP, or call NHS 111."
 )
 
 
@@ -57,11 +62,12 @@ async def save_safety_reply(conversation: SQLiteSession, message: str, result: A
 
 
 async def run_care_agent(context: CareContext, message: str) -> AgentResult:
-    """Check the message for safety first, then run the agent only if it is safe."""
+    """Check the message for safety, run the agent if it is safe, then check the agent's reply."""
     context.actions.clear()
     context.run_started_at = datetime.now()
     conversation = conversation_for(context.user_id)
 
+    # Input checks: what the user said.
     if detect_emergency(message):
         return await save_safety_reply(conversation, message, emergency_result(context))
 
@@ -73,7 +79,19 @@ async def run_care_agent(context: CareContext, message: str) -> AgentResult:
             conversation, message, AgentResult(reply=MEDICAL_ADVICE_REPLY, actions=[])
         )
 
+    # The agent answers.
     result = await Runner.run(
         care_agent, message, context=context, session=conversation, max_turns=6
     )
-    return AgentResult(reply=result.final_output, actions=list(context.actions))
+    reply = result.final_output
+
+    # Output check: what the agent is about to say.
+    verdict = await check_reply(message, reply)
+    if not verdict.safe:
+        print(f"[Safety] Reply blocked: {verdict.reason}")
+        await conversation.add_items(
+            [{"role": "assistant", "content": f"Correction: {SAFE_FALLBACK_REPLY}"}]
+        )
+        reply = SAFE_FALLBACK_REPLY
+
+    return AgentResult(reply=reply, actions=list(context.actions))

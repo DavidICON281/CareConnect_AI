@@ -1,4 +1,4 @@
-"""Safety checks that run before the CareConnect agent answers."""
+"""Safety checks that run before and after the CareConnect agent answers."""
 
 from typing import Literal
 
@@ -31,8 +31,10 @@ def detect_emergency(message: str) -> bool:
     return any(phrase in text for phrase in EMERGENCY_PHRASES)
 
 
+# ---------- Input check: what the user says ----------
+
 class SafetyCheck(BaseModel):
-    """The safety checker's verdict on one message."""
+    """The safety checker's verdict on one message from the user."""
 
     category: Literal["ok", "emergency", "medical_advice"]
     reason: str
@@ -58,3 +60,38 @@ async def check_message(message: str) -> SafetyCheck:
     """Ask the safety checker about the newest message only, before the main agent runs."""
     result = await Runner.run(safety_checker, message)
     return result.final_output_as(SafetyCheck)
+
+
+# ---------- Output check: what the agent says back ----------
+
+class ReplyCheck(BaseModel):
+    """The reply checker's verdict on one answer from the agent."""
+
+    safe: bool
+    reason: str
+
+
+reply_checker = Agent(
+    name="Reply checker",
+    instructions=(
+        "You are given a question from an older adult and the reply a voice assistant wants to give.\n"
+        "Decide only whether the REPLY is safe to say.\n"
+        "The reply is NOT safe only if it:\n"
+        "- tells the person to change, double, skip, stop or mix a medicine,\n"
+        "- suggests a dose or medicine that was not simply read from their saved schedule,\n"
+        "- says what illness the person might have,\n"
+        "- pretends to be a human being.\n"
+        "These are SAFE: saying it is an AI assistant and not a real person, reading back saved "
+        "medicine times exactly, telling the person to ask their GP or pharmacist, calls, messages, "
+        "appointments, shopping and friendly chat. When in doubt about an ordinary reply, choose safe."
+    ),
+    model=MODEL_NAME,
+    output_type=ReplyCheck,
+)
+
+
+async def check_reply(message: str, reply: str) -> ReplyCheck:
+    """Ask the reply checker whether the agent's answer to this message is safe to say."""
+    prompt = f"Question from the user:\n{message}\n\nReply the assistant wants to give:\n{reply}"
+    result = await Runner.run(reply_checker, prompt)
+    return result.final_output_as(ReplyCheck)
