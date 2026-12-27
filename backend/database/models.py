@@ -2,14 +2,14 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.connection import Base
 
 
 class User(Base):
-    """An older adult who uses CareConnect."""
+    """A person who uses CareConnect."""
 
     __tablename__ = "users"
 
@@ -23,10 +23,22 @@ class User(Base):
     contacts: Mapped[list["FamilyContact"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    medications: Mapped[list["Medication"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    appointments: Mapped[list["Appointment"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    shopping_items: Mapped[list["ShoppingItem"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    preferences: Mapped["Preference | None"] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class FamilyContact(Base):
-    """A family member or carer the user can call or message."""
+    """A family member, friend or carer the user can call or message."""
 
     __tablename__ = "family_contacts"
 
@@ -35,7 +47,82 @@ class FamilyContact(Base):
     name: Mapped[str] = mapped_column(String(100))
     relationship_type: Mapped[str] = mapped_column(String(50))
     phone_number: Mapped[str] = mapped_column(String(20))
-    is_verified: Mapped[bool] = mapped_column(default=False)
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     emergency_order: Mapped[int | None] = mapped_column()
 
     user: Mapped["User"] = relationship(back_populates="contacts")
+
+
+class Medication(Base):
+    """A medicine recorded exactly as written on the user's prescription."""
+
+    __tablename__ = "medications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    dose: Mapped[str] = mapped_column(String(100))
+    instructions: Mapped[str | None] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    user: Mapped["User"] = relationship(back_populates="medications")
+    schedules: Mapped[list["MedicationSchedule"]] = relationship(
+        back_populates="medication", cascade="all, delete-orphan"
+    )
+
+
+class MedicationSchedule(Base):
+    """One daily time at which a medicine should be taken, for example 09:00."""
+
+    __tablename__ = "medication_schedules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    medication_id: Mapped[int] = mapped_column(ForeignKey("medications.id"), index=True)
+    time_of_day: Mapped[str] = mapped_column(String(5))
+
+    medication: Mapped["Medication"] = relationship(back_populates="schedules")
+
+
+class Appointment(Base):
+    """A planned appointment, such as a GP or hospital visit."""
+
+    __tablename__ = "appointments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(150))
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    location: Mapped[str | None] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(String(255))
+
+    user: Mapped["User"] = relationship(back_populates="appointments")
+
+
+class ShoppingItem(Base):
+    """One item on the user's shopping list."""
+
+    __tablename__ = "shopping_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    quantity: Mapped[str | None] = mapped_column(String(50))
+    added_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped["User"] = relationship(back_populates="shopping_items")
+
+
+class Preference(Base):
+    """How the user likes CareConnect to speak, and their daily routine."""
+
+    __tablename__ = "preferences"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    speech_speed: Mapped[str] = mapped_column(String(10), default="normal")
+    volume: Mapped[str] = mapped_column(String(10), default="normal")
+    interests: Mapped[str | None] = mapped_column(String(255))
+    daily_briefing_time: Mapped[str | None] = mapped_column(String(5))
+    check_in_time: Mapped[str | None] = mapped_column(String(5))
+
+    user: Mapped["User"] = relationship(back_populates="preferences")
