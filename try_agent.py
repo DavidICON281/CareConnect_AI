@@ -30,6 +30,10 @@ def show_action(action: dict) -> None:
     """Show what the phone would do. The mobile app or a calling service will do this for real."""
     if action["type"] == "call":
         print(f"📞 [Phone action] Calling {action['name']}...")
+    elif action["type"] == "emergency_calls":
+        print("🚨 [Emergency] Calling each person in turn until someone answers:")
+        for number, person in enumerate(action["contacts"], start=1):
+            print(f"   {number}. {person['name']}")
 
 
 async def main() -> None:
