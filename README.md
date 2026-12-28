@@ -6,6 +6,14 @@
 
 ![Home screen](docs/screenshots/home.png)
 
+| The older person's screen | Family dashboard |
+|---|---|
+| ![My details](docs/screenshots/details.png) | ![Family dashboard](docs/screenshots/family.png) |
+
+**Real family alerts on Telegram** (emergencies and messages from the older person):
+
+![Telegram alerts](docs/screenshots/telegram.png)
+
 ---
 
 ## Contents
