@@ -346,7 +346,9 @@ uv run streamlit run streamlit_app.py          # the app, at http://localhost:85
 uv run python -m backend.services.scheduler    # reminders and alarms
 ```
 
-**Demo log-in:** `margaret@demo.careconnect` / `Demo1234!`
+**Demo log-in on your own computer:** `margaret@demo.careconnect` / `Demo1234!`
+
+**Online:** create your own free account to try CareConnect. It runs in demo mode, so no real phones ring.
 
 - Use **Google Chrome** for voice. Allow the microphone and notifications when asked.
 - To try **real calls and Telegram alerts**, add your own Twilio and Telegram keys to `.env`. Without them, the app runs in demo mode.
