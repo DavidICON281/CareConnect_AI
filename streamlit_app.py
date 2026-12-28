@@ -13,6 +13,7 @@ import streamlit as st
 
 from backend.services.call_service import calls_are_enabled
 from backend.services.telegram_service import telegram_is_enabled
+from backend.services.real_alerts import real_alerts_allowed
 import streamlit.components.v1 as components
 from audio_recorder_streamlit import audio_recorder
 from sqlalchemy import select
@@ -63,6 +64,24 @@ from backend.services.personal_reminders import todays_reminders
 from backend.services.voice_service import speech_to_text, text_to_speech
 
 Base.metadata.create_all(engine)
+
+
+@st.cache_resource
+def ensure_demo_data() -> None:
+    """Add the demo accounts the first time the app starts with an empty database (for example when hosted)."""
+    from sqlalchemy import func, select
+
+    from backend.database.connection import SessionLocal
+    from backend.database.models import User
+    from backend.database.seed import seed_demo_data
+
+    with SessionLocal() as session:
+        empty = session.scalar(select(func.count()).select_from(User)) == 0
+    if empty:
+        seed_demo_data()
+
+
+ensure_demo_data()
 
 STYLES = Path(__file__).parent / "styles.css"
 SIMPLE_STYLES = Path(__file__).parent / "simple.css"
@@ -523,12 +542,12 @@ def show_actions(actions: list[dict]) -> None:
     for action in actions:
         if action["type"] == "call":
             st.info(f"Calling {action['name']}...", icon=":material/call:")
-            if not calls_are_enabled():
+            if not calls_are_enabled() or not real_alerts_allowed(st.session_state.user_id):
                 st.caption(CALL_DEMO_NOTE)
         elif action["type"] == "emergency_calls":
             names = ", then ".join(person["name"] for person in action["contacts"])
             st.error(f"Calling {names}, until someone answers.", icon=":material/emergency:")
-            if not calls_are_enabled() and not telegram_is_enabled():
+            if (not calls_are_enabled() and not telegram_is_enabled()) or not real_alerts_allowed(st.session_state.user_id):
                 st.caption(DEMO_NOTE)
 
 

@@ -1,3 +1,4 @@
+import os
 """Load fictional demo data for development and testing."""
 
 from sqlalchemy import select
@@ -8,7 +9,7 @@ from backend.database.models import FamilyContact, User
 from backend.safety.permissions import hash_password
 
 DEMO_EMAIL = "margaret@demo.careconnect"
-DEMO_PASSWORD = "Demo1234!"
+DEMO_PASSWORD = os.getenv("MARGARET_PASSWORD", "Demo1234!")
 
 
 def seed_demo_data() -> None:

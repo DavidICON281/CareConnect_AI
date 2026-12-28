@@ -41,6 +41,10 @@ class AgentResult:
     reply: str
     actions: list[dict]
 
+from backend.services.call_service import calls_are_enabled
+from backend.services.real_alerts import real_alerts_allowed
+from backend.services.telegram_service import telegram_is_enabled
+
 
 def conversation_for(user_id: int) -> SQLiteSession:
     """Return this user's saved conversation, so the agent remembers earlier messages."""
@@ -53,8 +57,14 @@ def emergency_result(context: CareContext) -> AgentResult:
     names = [person["name"] for action in actions for person in action["contacts"]]
 
     reply = "This sounds like an emergency. Please call 999 now. "
-    if names:
+    real = real_alerts_allowed(context.user_id) and (calls_are_enabled() or telegram_is_enabled())
+    if names and real:
         reply += f"I'm alerting {', then '.join(names)} now."
+    elif names:
+        reply += (
+            "This is the online demo, so I can't alert anyone for real. "
+            f"In the full version, I would alert {', then '.join(names)}."
+        )
     else:
         reply += "I don't have any emergency contacts saved, so please call 999 straight away."
     return AgentResult(reply=reply, actions=actions)

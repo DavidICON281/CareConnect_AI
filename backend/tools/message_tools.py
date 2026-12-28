@@ -14,6 +14,7 @@ from backend.database.queries import (
 from backend.memory.session import CareContext
 from backend.services.sms_service import send_sms
 from backend.services.telegram_service import send_telegram, telegram_is_enabled
+from backend.services.real_alerts import real_alerts_allowed
 
 
 def is_english_text(text: str) -> bool:
@@ -76,7 +77,7 @@ def send_prepared_message(ctx: RunContextWrapper[CareContext], draft_id: int) ->
             set_message_status(session, draft, "failed")
             return "The message could not be sent because the contact is missing or not verified."
 
-        if not telegram_is_enabled():
+        if not telegram_is_enabled() or not real_alerts_allowed(ctx.context.user_id):
             # Public demo: nothing leaves the app, so the reply says so honestly.
             send_sms(contact.phone_number, draft.body)
             set_message_status(session, draft, "sent")
