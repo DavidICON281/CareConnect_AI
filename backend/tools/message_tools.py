@@ -13,7 +13,7 @@ from backend.database.queries import (
 )
 from backend.memory.session import CareContext
 from backend.services.sms_service import send_sms
-from backend.services.telegram_service import send_telegram
+from backend.services.telegram_service import send_telegram, telegram_is_enabled
 
 
 def is_english_text(text: str) -> bool:
@@ -75,6 +75,15 @@ def send_prepared_message(ctx: RunContextWrapper[CareContext], draft_id: int) ->
         if contact is None or not contact.is_verified:
             set_message_status(session, draft, "failed")
             return "The message could not be sent because the contact is missing or not verified."
+
+        if not telegram_is_enabled():
+            # Public demo: nothing leaves the app, so the reply says so honestly.
+            send_sms(contact.phone_number, draft.body)
+            set_message_status(session, draft, "sent")
+            return (
+                f"Done. Tell the user this is demo mode: in the full version, {contact.name} "
+                "would get this message on their phone."
+            )
 
         sent_by_text = send_sms(contact.phone_number, draft.body)
         sent_by_telegram = send_telegram(
