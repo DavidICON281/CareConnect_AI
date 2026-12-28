@@ -81,6 +81,18 @@ wheels = [
 ]
 
 [[package]]
+name = "audio-recorder-streamlit"
+version = "0.0.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "streamlit" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/21/d0/f3f1bc6018c4b76fe6622e94973a00ec6f8737ac72ac9b67578921e2e41b/audio-recorder-streamlit-0.0.8.tar.gz", hash = "sha256:f7253b9291a040769188ae76e7b1dd27d7004f87691af73a848d939d673e2ec3", size = 1234524, upload-time = "2023-01-24T16:48:20.614Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f3/43/67cd77a0c70f9946af0afb28aa1ca60e8525291d41c5a2ce9c624f8f0290/audio_recorder_streamlit-0.0.8-py3-none-any.whl", hash = "sha256:c7f2fba58e55535830dc203418ab9b29aff3baf3248a219f6ef31d775ce44c3c", size = 1246656, upload-time = "2023-01-24T16:48:17.738Z" },
+]
+
+[[package]]
 name = "bcrypt"
 version = "5.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -137,6 +149,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
+    { name = "audio-recorder-streamlit" },
     { name = "bcrypt" },
     { name = "fastapi" },
     { name = "openai-agents" },
@@ -149,6 +162,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.11.4" },
+    { name = "audio-recorder-streamlit", specifier = ">=0.0.8" },
     { name = "bcrypt", specifier = ">=5.1.0" },
     { name = "fastapi", specifier = ">=0.169.0" },
     { name = "openai-agents", specifier = ">=0.30.0" },

@@ -2,16 +2,31 @@
 
 import asyncio
 import hashlib
+import json
+import threading
 from datetime import datetime, time, timedelta
 from html import escape
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
+from audio_recorder_streamlit import audio_recorder
 from sqlalchemy import select
 
 from backend.database import models  # noqa: F401  registers the tables with Base
 from backend.database.connection import Base, SessionLocal, engine
 from backend.database.models import User
+from backend.database.family_models import InviteCode
+from backend.database.family_queries import (
+    create_invite_code,
+    get_family_members,
+    get_people_i_help,
+    is_family_account,
+    mark_dose_taken,
+    recent_dose_history,
+    redeem_invite_code,
+    todays_doses,
+)
 from backend.database.queries import (
     add_appointment,
     add_contact,
@@ -24,6 +39,7 @@ from backend.database.queries import (
     get_medications,
     get_or_create_preferences,
     get_shopping_items,
+    log_call,
     remove_shopping_item,
     stop_medication,
     update_contact,
@@ -33,13 +49,24 @@ from backend.memory.session import CareContext
 from backend.orchestrator import run_care_agent
 from backend.safety.permissions import hash_password, verify_password
 from backend.safety.validation import normalise_time, normalise_uk_phone
-from backend.services.notification_service import get_new_notifications, mark_delivered
+from backend.services.notification_service import (
+    get_new_notifications,
+    get_open_emergency,
+    mark_delivered,
+    resolve_emergencies,
+)
+from backend.services.personal_reminders import todays_reminders
 from backend.services.voice_service import speech_to_text, text_to_speech
 
 Base.metadata.create_all(engine)
 
-PAGES = ["🏠 Today", "🗣️ Talk", "📋 My details"]
 STYLES = Path(__file__).parent / "styles.css"
+SIMPLE_STYLES = Path(__file__).parent / "simple.css"
+HELP_MESSAGE = "This is an emergency, I need help"
+live_microphone = components.declare_component(
+    "live_microphone", path=str(Path(__file__).parent / "components" / "live_mic")
+)
+MIN_AUDIO_BYTES = 8000  # shorter recordings are empty or a mis-tap, so they are ignored
 
 
 def photo(photo_id: str, width: int = 1200) -> str:
@@ -63,9 +90,9 @@ st.set_page_config(
     page_title="CareConnect",
     page_icon="💙",
     layout="wide",
-    initial_sidebar_state="expanded" if logged_in else "collapsed",
+    initial_sidebar_state="collapsed",
 )
-st.markdown(f"<style>{STYLES.read_text()}</style>", unsafe_allow_html=True)
+st.markdown(f"<style>{STYLES.read_text()}{SIMPLE_STYLES.read_text()}</style>", unsafe_allow_html=True)
 
 
 # ---------- Small helpers ----------
@@ -84,27 +111,12 @@ def greeting(now: datetime) -> str:
     return "Good evening"
 
 
-def ask(text: str) -> None:
-    """Send a one-tap question to CareConnect and open the Talk page."""
-    st.session_state.pending = text
-    st.session_state.page = PAGES[1]
-
-
 def clean(check, value: str) -> str | None:
     """Run a phone or time check and return None instead of an error for bad input."""
     try:
         return check(value)
     except ValueError:
         return None
-
-
-def card(icon: str, colour: str, title: str, main: str, sub: str) -> str:
-    """Return the HTML for one summary card on the Today page."""
-    return (
-        f'<div class="cc-card"><div class="cc-icon" style="background:{colour}">{icon}</div>'
-        f'<div class="cc-title">{escape(title)}</div><div class="cc-main">{escape(main)}</div>'
-        f'<div class="cc-sub">{escape(sub)}</div></div>'
-    )
 
 
 # ---------- Accounts ----------
@@ -118,23 +130,31 @@ def log_in(email: str, password: str) -> User | None:
     return None
 
 
-def register(name: str, email: str, password: str) -> str | None:
-    """Create an account. Return an error message, or None if it worked."""
+def register(name: str, email: str, password: str, invite_code: str = "") -> str | None:
+    """Create an account, and link it to the person who made the invite code if one is given.
+
+    Return an error message, or None if it worked.
+    """
     email = email.strip().lower()
     if len(password) < 8:
         return "Please choose a password with at least 8 characters."
     with SessionLocal() as session:
         if session.scalar(select(User).where(User.email == email)) is not None:
             return "An account with this email already exists."
-        session.add(
-            User(
-                name=name.strip(),
-                preferred_name=name.strip().split()[0],
-                email=email,
-                password_hash=hash_password(password),
-            )
+        if invite_code.strip():
+            invite = session.scalar(select(InviteCode).where(InviteCode.code == invite_code.strip().upper()))
+            if invite is None or invite.used_at is not None or invite.expires_at < datetime.now():
+                return "That invite code is not valid. Please ask for a new one."
+        user = User(
+            name=name.strip(),
+            preferred_name=name.strip().split()[0],
+            email=email,
+            password_hash=hash_password(password),
         )
+        session.add(user)
         session.commit()
+        if invite_code.strip():
+            return redeem_invite_code(session, user.id, invite_code)
     return None
 
 
@@ -144,7 +164,8 @@ def start_session(user: User) -> None:
     st.session_state.user_name = user.preferred_name or user.name
     st.session_state.chat = []
     st.session_state.reminders = []
-    st.session_state.page = PAGES[0]
+    with SessionLocal() as session:
+        st.session_state.is_family = is_family_account(session, user.id)
     st.query_params.clear()
 
 
@@ -331,17 +352,27 @@ def show_signup_page() -> None:
         html(
             '<a class="cc-back" href="?" target="_self">← Back to home</a>'
             '<div class="cc-formhead">Create your free account</div>'
-            '<div class="cc-formsub">Just three details and you are ready.</div>'
+            '<div class="cc-formsub">It only takes a minute.</div>'
         )
+        account_type = st.radio(
+            "Who is this account for?",
+            ["Me: I will use CareConnect", "A family member: I help someone"],
+            key="account_type",
+        )
+        is_family = account_type.startswith("A family")
         with st.form("signup"):
             name = st.text_input("Your full name", placeholder="For example Margaret Williams")
             email = st.text_input("Email address", placeholder="you@example.com")
             password = st.text_input("Password", type="password", placeholder="At least 8 characters")
+            code = ""
+            if is_family:
+                code = st.text_input("Invite code", placeholder="6 letters, for example K7M2QD",
+                                     help="Ask the person you help to tap Invite family on their screen.")
             if st.form_submit_button("Create my account", use_container_width=True):
-                if not name.strip() or not email.strip():
+                if not name.strip() or not email.strip() or (is_family and not code.strip()):
                     st.error("Please fill in every box.")
                 else:
-                    error = register(name, email, password)
+                    error = register(name, email, password, code)
                     if error:
                         st.error(error)
                     else:
@@ -362,160 +393,171 @@ def speak(text: str) -> None:
     st.audio(text_to_speech(text, speaking_speed()), format="audio/mp3", autoplay=True)
 
 
-# ---------- Today page ----------
+# ---------- Icons (thin line icons, drawn in SVG) ----------
 
-def next_medicine_time(session, user_id: int, now: datetime):
-    """Return the next due time, medicine name and dose, or None if no medicines are saved."""
-    upcoming = []
-    for medication in get_medications(session, user_id):
-        for schedule in medication.schedules:
-            hours, minutes = map(int, schedule.time_of_day.split(":"))
-            due = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
-            if due <= now:
-                due += timedelta(days=1)
-            upcoming.append((due, medication.name, medication.dose))
-    return min(upcoming, key=lambda item: item[0]) if upcoming else None
+ICON_PATHS = {
+    "pill": '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
+    "calendar": '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    "cart": '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/>'
+            '<path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+    "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'
+             '<path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    "shield": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 '
+              '6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+    "bell": '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    "alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+    "heart": '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 '
+             '0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+}
 
 
-def show_today_page() -> None:
-    """Show the user's day at a glance, with one-tap actions."""
-    now = datetime.now()
-    user_id = st.session_state.user_id
-
-    with SessionLocal() as session:
-        medicine = next_medicine_time(session, user_id, now)
-        upcoming = [a for a in get_appointments(session, user_id) if a.starts_at > now]
-        next_appointment = (upcoming[0].starts_at, upcoming[0].title, upcoming[0].location) if upcoming else None
-        items = [item.name for item in get_shopping_items(session, user_id)]
-        contacts = get_contacts(session, user_id)
-        family = [(c.name, c.relationship_type) for c in contacts if c.is_verified][:3]
-        emergency_count = sum(1 for c in contacts if c.emergency_order)
-
-    pills = ""
-    if medicine:
-        pills += f'<span class="cc-pill">💊 Next tablet {medicine[0]:%H:%M}</span>'
-    if next_appointment:
-        pills += f'<span class="cc-pill">📅 {escape(next_appointment[1])} on {next_appointment[0]:%A}</span>'
-    html(
-        f'<div class="cc-hero"><div class="cc-hero-small">{now:%A %d %B %Y}</div>'
-        f'<div class="cc-hero-title">{greeting(now)}, {escape(st.session_state.user_name)} 👋</div>'
-        f'<div class="cc-hero-sub">Here is your day at a glance. Tap a tile or just talk to me.</div>{pills}</div>'
+def icon(name: str, size: int = 22) -> str:
+    """Return a thin line icon as inline SVG."""
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round">{ICON_PATHS[name]}</svg>'
     )
 
-    if medicine:
-        due, name, dose = medicine
-        day = "today" if due.date() == now.date() else "tomorrow"
-        medicine_card = card("💊", "#CCFBF1", "Next tablet", f"{due:%H:%M} {day}", f"{name} · {dose}")
-    else:
-        medicine_card = card("💊", "#CCFBF1", "Next tablet", "None saved", "Add them in My details")
-    if next_appointment:
-        starts_at, title, location = next_appointment
-        where = f" · {location}" if location else ""
-        appointment_card = card("📅", "#E0E7FF", "Next appointment", f"{starts_at:%a %d %b, %H:%M}", f"{title}{where}")
-    else:
-        appointment_card = card("📅", "#E0E7FF", "Next appointment", "Nothing booked", "Add one in My details")
-    shopping_text = ", ".join(items[:3]) + ("…" if len(items) > 3 else "") if items else "Your list is empty"
-    shopping_card = card("🛒", "#FEF3C7", "Shopping list", f"{len(items)} items", shopping_text)
-    family_card = card("👪", "#FFE4E6", "Family", f"{len(contacts)} people", f"{emergency_count} on the emergency list")
-    html(f'<div class="cc-grid">{medicine_card}{appointment_card}{shopping_card}{family_card}</div>')
 
-    st.markdown("### What would you like to do?")
-    tiles = [
-        ("💊  When is my next tablet?", "When is my next tablet?"),
-        ("📅  What do I have today?", "What do I have today?"),
-        ("🛒  What's on my shopping list?", "What's on my shopping list?"),
-        ("👪  Who can I call?", "Who can I call?"),
-    ]
-    columns = st.columns(2)
-    for index, (label, question) in enumerate(tiles):
-        columns[index % 2].button(label, key=f"tile-{index}", on_click=ask, args=(question,), use_container_width=True)
-
-    if family:
-        st.markdown("### Call your family")
-        call_columns = st.columns(3)
-        for index, (person, relationship) in enumerate(family):
-            call_columns[index].button(
-                f"📞  {person.split()[0]} · {relationship}",
-                key=f"call-{index}",
-                on_click=ask,
-                args=(f"Call {person}",),
-                use_container_width=True,
-            )
+def card(icon_name: str, title: str, main: str, sub: str) -> str:
+    """Return the HTML for one summary card."""
+    return (
+        f'<div class="cc-card"><div class="cc-card-head"><span class="cc-card-icon">{icon(icon_name, 20)}</span>'
+        f'<span class="cc-title">{escape(title)}</span></div><div class="cc-main">{escape(main)}</div>'
+        f'<div class="cc-sub">{escape(sub)}</div></div>'
+    )
 
 
-# ---------- Talk page ----------
+def chip(text: str, tone: str) -> str:
+    """Return a small coloured status label: ok, warn, bad, blue or plain."""
+    return f'<span class="cc-chip cc-chip-{tone}">{escape(text)}</span>'
+
+
+def top_bar(right_text: str) -> None:
+    """Show the slim app bar with the logo on the left and the user's initial on the right."""
+    initial = escape(st.session_state.user_name[:1].upper())
+    html(
+        f'<div class="cc-appbar"><div class="cc-appbar-logo"><span class="cc-logo-mark">{icon("heart", 18)}</span>'
+        f'CareConnect</div><div class="cc-appbar-right"><span>{escape(right_text)}</span>'
+        f'<span class="cc-avatar">{initial}</span></div></div>'
+    )
+
+
+# ---------- Talking to CareConnect ----------
+
+@st.cache_resource
+def agent_event_loop() -> asyncio.AbstractEventLoop:
+    """One event loop that keeps running for the whole app, so the AI connection is never left on a closed loop."""
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    return loop
+
+
+def run_async(coroutine):
+    """Run an async job (such as the agent) on the shared event loop and wait for the answer."""
+    return asyncio.run_coroutine_threadsafe(coroutine, agent_event_loop()).result()
+
 
 def handle_message(message: str) -> None:
     """Send the user's message to CareConnect and keep the reply for showing and speaking."""
     context = CareContext(user_id=st.session_state.user_id, user_name=st.session_state.user_name)
-    result = asyncio.run(run_care_agent(context, message))
+    result = run_async(run_care_agent(context, message))
     st.session_state.chat.append(("user", message))
     st.session_state.chat.append(("assistant", result.reply))
     st.session_state.last_actions = result.actions
     st.session_state.to_speak = result.reply
 
 
+def send(text: str) -> None:
+    """Queue a message from a button, so it is answered at the top of the next page load."""
+    st.session_state.pending = text
+
+
 def show_actions(actions: list[dict]) -> None:
     """Show what the phone would do, such as starting a call."""
     for action in actions:
         if action["type"] == "call":
-            st.info(f"📞 Calling {action['name']}...")
+            st.info(f"Calling {action['name']}...", icon=":material/call:")
         elif action["type"] == "emergency_calls":
             names = ", then ".join(person["name"] for person in action["contacts"])
-            st.error(f"🚨 Emergency: calling {names}, until someone answers.")
+            st.error(f"Calling {names}, until someone answers.", icon=":material/emergency:")
 
 
-def show_talk_page() -> None:
-    """Let the user speak, type or tap to talk to CareConnect, and hear the answer."""
-    pending = st.session_state.pop("pending", None)
-    if pending:
-        with st.spinner("Thinking..."):
-            handle_message(pending)
+# ---------- Simple home for the person using CareConnect ----------
 
-    html(
-        f'<div class="cc-hero"><div class="cc-hero-title">🗣️ Talk to me, {escape(st.session_state.user_name)}</div>'
-        '<div class="cc-hero-sub">Tap the microphone and speak, tap a question, or type at the bottom.</div></div>'
-    )
-    st.button("🆘   I need help now", key="sos", on_click=ask, args=("This is an emergency, I need help",),
-              use_container_width=True)
-
-    chips = ["When is my next tablet?", "What do I have tomorrow?", "Call my daughter", "Add milk to my list"]
-    chip_columns = st.columns(len(chips))
-    for index, chip in enumerate(chips):
-        chip_columns[index].button(chip, key=f"chip-{index}", on_click=ask, args=(chip,), use_container_width=True)
-
-    audio = st.audio_input("🎤 Tap to speak")
-    if audio is not None:
-        data = audio.getvalue()
-        fingerprint = hashlib.sha256(data).hexdigest()
-        if fingerprint != st.session_state.get("last_audio"):
-            st.session_state.last_audio = fingerprint
-            with st.spinner("Listening..."):
-                message = speech_to_text(data)
-            if message:
-                with st.spinner("Thinking..."):
-                    handle_message(message)
-
-    typed = st.chat_input("Type your message here")
-    if typed:
-        with st.spinner("Thinking..."):
-            handle_message(typed)
-
-    for role, text in st.session_state.chat:
-        with st.chat_message(role, avatar="🙂" if role == "user" else "💙"):
-            st.write(text)
-
-    show_actions(st.session_state.get("last_actions", []))
-    if st.session_state.get("to_speak"):
-        speak(st.session_state.to_speak)
-        st.session_state.to_speak = None
+def toggle_panel(name: str) -> None:
+    """Open a panel under the main buttons, or close it if it is already open."""
+    st.session_state.panel = None if st.session_state.get("panel") == name else name
 
 
-# ---------- Reminders ----------
+def start_call(contact_id: int, name: str) -> None:
+    """Start a call to a family member (a demo: the real phone call comes with Twilio)."""
+    with SessionLocal() as session:
+        log_call(session, st.session_state.user_id, contact_id)
+    st.session_state.calling = name
+
+
+def take_dose(medication_id: int, due_at: datetime) -> None:
+    """Record that the user took a dose."""
+    with SessionLocal() as session:
+        mark_dose_taken(session, st.session_state.user_id, medication_id, due_at)
+
+
+ALARM_SCRIPT = """
+<script>
+const page = window.parent.document;
+const message = __MESSAGE__;
+function ring() {
+  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  [0, 0.25, 0.5].forEach((start) => {
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = 880;
+    volume.gain.setValueAtTime(0.0001, audio.currentTime + start);
+    volume.gain.exponentialRampToValueAtTime(0.5, audio.currentTime + start + 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + start + 0.2);
+    tone.connect(volume).connect(audio.destination);
+    tone.start(audio.currentTime + start);
+    tone.stop(audio.currentTime + start + 0.22);
+  });
+}
+if ("Notification" in window.parent) {
+  const N = window.parent.Notification;
+  const show = () => new N("CareConnect reminder", { body: message, requireInteraction: true });
+  if (N.permission === "granted") show();
+  else if (N.permission !== "denied") N.requestPermission().then((p) => { if (p === "granted") show(); });
+}
+let rings = 0;
+ring();
+const timer = setInterval(() => {
+  rings += 1;
+  const popupOpen = page.querySelector('[role="dialog"]');
+  if (!popupOpen || rings >= 20) { clearInterval(timer); return; }
+  ring();
+}, 3000);
+</script>
+"""
+
+
+@st.dialog("Reminder", width="large")
+def show_alarm_popup(texts: list[str]) -> None:
+    """A large pop-up for a reminder that has just come due. The alarm keeps ringing until it is closed."""
+    for text in texts:
+        html(f'<div class="cc-alarm-text">{escape(text)}</div>')
+    if st.button("OK, got it", key="alarm-ok", icon=":material/check:", use_container_width=True):
+        st.rerun()
+
+
+def sound_alarm(texts: list[str]) -> None:
+    """Ring the alarm, show a computer or phone notification, and open the reminder pop-up."""
+    message = json.dumps(" ".join(texts))
+    components.html(ALARM_SCRIPT.replace("__MESSAGE__", message), height=0)
+    show_alarm_popup(texts)
+
 
 @st.fragment(run_every="20s")
 def show_reminders() -> None:
-    """Check for new reminders every 20 seconds, then show and speak them."""
+    """Check for new reminders every 20 seconds, then show the newest one and say it out loud."""
     with SessionLocal() as session:
         notifications = get_new_notifications(session, st.session_state.user_id)
         new_texts = [n.text for n in notifications]
@@ -524,19 +566,312 @@ def show_reminders() -> None:
 
     if new_texts:
         st.session_state.reminders = (new_texts + st.session_state.reminders)[:5]
+        sound_alarm(new_texts)
         speak(" ".join(new_texts))
+    if st.session_state.reminders:
+        html(
+            f'<div class="cc-reminder-card"><span class="cc-reminder-icon">{icon("bell")}</span>'
+            f'<div><div class="cc-reminder-label">Reminder</div>'
+            f'<div class="cc-reminder-text">{escape(st.session_state.reminders[0])}</div></div></div>'
+        )
 
-    st.markdown("### 🔔 Reminders")
-    if not st.session_state.reminders:
-        st.caption("No reminders yet.")
-    for text in st.session_state.reminders:
-        html(f'<div class="cc-reminder">{escape(text)}</div>')
+
+def show_call_panel(user_id: int) -> None:
+    """One clear button for each confirmed family member."""
+    with SessionLocal() as session:
+        contacts = [c for c in get_contacts(session, user_id) if c.is_verified]
+    html('<div class="cc-panel-title">Who would you like to call?</div>')
+    if st.session_state.get("calling"):
+        st.success(f"Calling {st.session_state.calling}...", icon=":material/call:")
+        st.session_state.calling = None
+    if not contacts:
+        html('<div class="cc-panel-text">No family numbers are saved yet.</div>')
+    for contact in contacts:
+        st.button(
+            f"{contact.name}  ·  {contact.relationship_type.capitalize()}",
+            icon=":material/call:",
+            key=f"call-{contact.id}",
+            on_click=start_call,
+            args=(contact.id, contact.name),
+            use_container_width=True,
+        )
 
 
-# ---------- My details page ----------
+def show_invite_panel(user_id: int) -> None:
+    """Make an invite code so a family member can join and help."""
+    html(
+        '<div class="cc-panel-title">Invite your family</div>'
+        '<div class="cc-panel-text">Give this code to your son, daughter or carer. They enter it when they create '
+        "their CareConnect account, and can then help with your tablets and appointments.</div>"
+    )
+    if st.button("Make an invite code", key="make-invite", icon=":material/key:"):
+        with SessionLocal() as session:
+            st.session_state.invite_code = create_invite_code(session, user_id).code
+    if st.session_state.get("invite_code"):
+        html(f'<div class="cc-code">{st.session_state.invite_code}</div>'
+             '<div class="cc-panel-text">This code works once and lasts 7 days.</div>')
+    with SessionLocal() as session:
+        helpers = get_family_members(session, user_id)
+    if helpers:
+        names = ", ".join(escape(h.preferred_name or h.name) for h in helpers)
+        html(f'<div class="cc-panel-text">Already helping you: <b>{names}</b></div>')
+
+
+MIC_STYLE_SCRIPT = """
+<script>
+const page = window.parent.document;
+const css = `
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0F766E; transition: background .2s; }
+  body.cc-rec { background: #B42318; }
+  #root, #root > span { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 0; }
+  button { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+           padding: 0; outline: none !important; box-shadow: none !important; }
+  svg { color: #FFFFFF !important; width: 100% !important; height: 100% !important; padding: 40px !important;
+        box-sizing: border-box !important; overflow: hidden !important; cursor: pointer; }
+`;
+function styleMicrophone() {
+  const frame = page.querySelector('.st-key-mic iframe');
+  if (!frame || !frame.contentDocument || !frame.contentDocument.body) return;
+  const inner = frame.contentDocument;
+  if (!inner.getElementById('cc-mic-style')) {
+    const style = inner.createElement('style');
+    style.id = 'cc-mic-style';
+    style.textContent = css;
+    inner.head.appendChild(style);
+  }
+  const icon = inner.querySelector('svg');
+  const recording = !!icon && icon.style.color.replace(/ /g, '') === 'rgb(180,35,24)';
+  inner.body.classList.toggle('cc-rec', recording);
+  frame.classList.toggle('cc-recording', recording);
+}
+setInterval(styleMicrophone, 250);
+</script>
+"""
+
+
+def show_talk_box() -> None:
+    """The big microphone: tap once and speak. It stops by itself when the user stops talking."""
+    with st.container(border=True, key="voice-card"):
+        html(
+            '<div class="cc-voice-title">Talk to CareConnect</div>'
+            '<div class="cc-voice-sub">Tap the microphone and speak. Your words appear as you talk.</div>'
+        )
+        heard = live_microphone(key="live-mic", default=None)
+        if heard and heard.get("id") != st.session_state.get("last_heard"):
+            st.session_state.last_heard = heard.get("id")
+            with st.spinner("Thinking..."):
+                handle_message(heard["text"])
+
+        if st.session_state.chat:
+            said = st.session_state.chat[-2][1]
+            reply = st.session_state.chat[-1][1]
+            html(
+                f'<div class="cc-said">You said: “{escape(said)}”</div>'
+                f'<div class="cc-answer"><div class="cc-answer-label">CareConnect</div>'
+                f'<div class="cc-answer-text">{escape(reply)}</div></div>'
+            )
+        show_actions(st.session_state.get("last_actions", []))
+    if st.session_state.get("to_speak"):
+        speak(st.session_state.to_speak)
+        st.session_state.to_speak = None
+
+
+def show_today_list(user_id: int) -> None:
+    """Everything for today in one list: tablets and appointments, in time order, from the database."""
+    now = datetime.now()
+    with SessionLocal() as session:
+        doses = todays_doses(session, user_id, now)
+        appointments = get_appointments(session, user_id)
+        reminders = todays_reminders(session, user_id, now)
+    todays_appointments = [a for a in appointments if a.starts_at.date() == now.date()]
+    later_appointments = [a for a in appointments if a.starts_at.date() > now.date()]
+
+    items = [("dose", dose["due_at"], dose) for dose in doses]
+    items += [("appointment", a.starts_at, a) for a in todays_appointments]
+    items += [("reminder", r.due_at, r) for r in reminders]
+    items.sort(key=lambda item: item[1])
+
+    count = f"{len(items)} thing{'s' if len(items) != 1 else ''}"
+    html(f'<div class="cc-section"><span class="cc-section-title">Today</span><span class="cc-section-count">{count}</span></div>')
+    with st.container(border=True, key="today-list"):
+        if not items:
+            html('<div class="cc-empty">Nothing planned for today.</div>')
+        for kind, when, item in items:
+            time_column, icon_column, text_column, status_column = st.columns(
+                [1.1, 0.8, 3.6, 2.6], vertical_alignment="center"
+            )
+            time_column.markdown(f'<div class="cc-time">{when:%H:%M}</div>', unsafe_allow_html=True)
+            if kind == "dose":
+                icon_column.markdown(f'<div class="cc-row-icon">{icon("pill")}</div>', unsafe_allow_html=True)
+                text_column.markdown(
+                    f'<div class="cc-item-title">{escape(item["name"])}</div>'
+                    f'<div class="cc-item-sub">{escape(item["dose"])}</div>',
+                    unsafe_allow_html=True,
+                )
+                if item["status"] in ("waiting", "missed"):
+                    status_column.button(
+                        "I've taken it",
+                        icon=":material/check:",
+                        key=f"take-{item['medication_id']}-{item['time']}",
+                        on_click=take_dose,
+                        args=(item["medication_id"], item["due_at"]),
+                        use_container_width=True,
+                    )
+                elif item["status"] == "taken":
+                    taken = f"Taken {item['confirmed_at']:%H:%M}" if item["confirmed_at"] else "Taken"
+                    status_column.markdown(f'<div class="cc-right">{chip(taken, "ok")}</div>', unsafe_allow_html=True)
+                else:
+                    status_column.markdown(f'<div class="cc-right">{chip("Later", "plain")}</div>', unsafe_allow_html=True)
+            elif kind == "reminder":
+                icon_column.markdown(f'<div class="cc-row-icon cc-row-icon-amber">{icon("bell")}</div>',
+                                     unsafe_allow_html=True)
+                text_column.markdown(
+                    f'<div class="cc-item-title">{escape(item.text.capitalize())}</div>'
+                    '<div class="cc-item-sub">Your reminder</div>',
+                    unsafe_allow_html=True,
+                )
+                label, tone = ("Done", "plain") if item.delivered_at else ("Reminder", "warn")
+                status_column.markdown(f'<div class="cc-right">{chip(label, tone)}</div>', unsafe_allow_html=True)
+            else:
+                icon_column.markdown(f'<div class="cc-row-icon cc-row-icon-blue">{icon("calendar")}</div>',
+                                     unsafe_allow_html=True)
+                text_column.markdown(
+                    f'<div class="cc-item-title">{escape(item.title)}</div>'
+                    f'<div class="cc-item-sub">{escape(item.location or "")}</div>',
+                    unsafe_allow_html=True,
+                )
+                label = "Done" if when < now else "Appointment"
+                status_column.markdown(f'<div class="cc-right">{chip(label, "blue")}</div>', unsafe_allow_html=True)
+
+    if later_appointments:
+        upcoming = later_appointments[0]
+        place = f" · {escape(upcoming.location)}" if upcoming.location else ""
+        html(
+            '<div class="cc-section"><span class="cc-section-title">Coming up</span></div>'
+            f'<div class="cc-coming"><div class="cc-row-icon cc-row-icon-blue">{icon("calendar")}</div><div>'
+            f'<div class="cc-item-title">{escape(upcoming.title)}</div>'
+            f'<div class="cc-item-sub">{upcoming.starts_at:%A %d %B, %H:%M}{place}</div></div></div>'
+        )
+
+
+def go_to_screen(name: str) -> None:
+    """Move between the main screen and the My details page."""
+    st.session_state.screen = name
+    st.session_state.panel = None
+
+
+def show_simple_home() -> None:
+    """The main screen for the older person, exactly as agreed in the design."""
+    user_id = st.session_state.user_id
+    pending = st.session_state.pop("pending", None)
+    if pending:
+        with st.spinner("One moment..."):
+            handle_message(pending)
+
+    now = datetime.now()
+    top_bar(f"{now:%A %d %B}")
+    html(f'<div class="cc-hello">{greeting(now)}, {escape(st.session_state.user_name)}</div>')
+    show_reminders()
+    show_talk_box()
+    show_today_list(user_id)
+
+    call, help_column = st.columns(2)
+    call.button("Call my family", icon=":material/call:", key="big-call", on_click=toggle_panel,
+                args=("call",), use_container_width=True)
+    help_column.button("Get help now", key="sos", on_click=send, args=(HELP_MESSAGE,), use_container_width=True)
+
+    panel = st.session_state.get("panel")
+    if panel == "call":
+        show_call_panel(user_id)
+    elif panel == "invite":
+        show_invite_panel(user_id)
+
+    typed = st.chat_input("Or type a message here")
+    if typed:
+        send(typed)
+        st.rerun()
+
+    invite, details, log_out = st.columns(3)
+    invite.button("Invite family", key="small-invite", on_click=toggle_panel, args=("invite",), use_container_width=True)
+    details.button("My details", key="small-details", on_click=go_to_screen, args=("details",), use_container_width=True)
+    if log_out.button("Log out", key="small-logout", use_container_width=True):
+        st.session_state.clear()
+        st.rerun()
+
+
+def show_details_page() -> None:
+    """A separate page where the user adds and changes their own details at any time."""
+    user_id = st.session_state.user_id
+    top_bar("My details")
+    st.button("Back", icon=":material/arrow_back:", key="small-back", on_click=go_to_screen, args=("home",))
+    html(
+        '<div class="cc-hello">My details</div>'
+        '<div class="cc-page-sub">Add or change anything at any time. CareConnect uses this for your reminders.</div>'
+    )
+    show_details_tabs(user_id)
+
+
+SETUP_STEPS = [
+    ("Your family", "Add the people CareConnect can call for you. Tick the box for anyone to call in an emergency."),
+    ("Your tablets", "Copy each medicine exactly from the label on the box, with the times you take it."),
+    ("Your appointments", "Add any appointments coming up, such as the GP, dentist or hospital."),
+    ("Your day", "Choose when you would like your morning briefing and your evening check-in."),
+]
+
+
+def needs_setup(user_id: int) -> bool:
+    """A new account with no family and no tablets saved yet goes through the setup steps first."""
+    if st.session_state.get("setup_done"):
+        return False
+    with SessionLocal() as session:
+        return not get_contacts(session, user_id) and not get_medications(session, user_id)
+
+
+def next_setup_step() -> None:
+    """Go to the next setup step, or finish."""
+    step = st.session_state.get("setup_step", 0) + 1
+    if step >= len(SETUP_STEPS):
+        st.session_state.setup_done = True
+        st.session_state.setup_step = 0
+    else:
+        st.session_state.setup_step = step
+
+
+def finish_setup() -> None:
+    """Skip the rest of the setup. Everything can still be added later in My details."""
+    st.session_state.setup_done = True
+
+
+def show_setup() -> None:
+    """First-time setup after creating an account: four short steps, one at a time."""
+    user_id = st.session_state.user_id
+    step = st.session_state.get("setup_step", 0)
+    title, text = SETUP_STEPS[step]
+    top_bar(f"Step {step + 1} of {len(SETUP_STEPS)}")
+    html(
+        f'<div class="cc-progress"><div style="width:{(step + 1) / len(SETUP_STEPS) * 100:.0f}%"></div></div>'
+        f'<div class="cc-hello">{title}</div><div class="cc-page-sub">{text}</div>'
+    )
+    if step == 0:
+        show_family_tab(user_id)
+    elif step == 1:
+        show_medicines_tab(user_id)
+    elif step == 2:
+        show_appointments_tab(user_id)
+    else:
+        show_my_day_tab(user_id)
+
+    skip, next_column = st.columns([1, 1])
+    skip.button("Finish later", key="small-skip", on_click=finish_setup, use_container_width=True)
+    last = step == len(SETUP_STEPS) - 1
+    next_column.button("Finish" if last else "Next", icon=":material/arrow_forward:", key="setup-next",
+                       on_click=next_setup_step, use_container_width=True)
+
+
+# ---------- Details: family, medicines, appointments, shopping, routine ----------
 
 def row(title: str, subtitle: str, badges: str = "") -> str:
-    """Return the HTML for one item in a My details list."""
+    """Return the HTML for one item in a details list."""
     return f'<div class="cc-row-title">{title}{badges}</div><div class="cc-row-sub">{subtitle}</div>'
 
 
@@ -547,15 +882,11 @@ def show_family_tab(user_id: int) -> None:
         for contact in contacts:
             with st.container(border=True):
                 text_column, confirm_column, remove_column = st.columns([5, 1.6, 1.3], vertical_alignment="center")
-                badges = (
-                    '<span class="cc-badge cc-ok">✅ confirmed</span>'
-                    if contact.is_verified
-                    else '<span class="cc-badge cc-warn">⚠️ not confirmed</span>'
-                )
+                badges = chip("Confirmed", "ok") if contact.is_verified else chip("Not confirmed", "warn")
                 if contact.emergency_order:
-                    badges += f'<span class="cc-badge cc-sos">🚨 emergency {contact.emergency_order}</span>'
+                    badges += chip(f"Emergency contact {contact.emergency_order}", "bad")
                 text_column.markdown(
-                    row(f"👤 {escape(contact.name)}", escape(contact.relationship_type), badges), unsafe_allow_html=True
+                    row(escape(contact.name), escape(contact.relationship_type.capitalize()), badges), unsafe_allow_html=True
                 )
                 if not contact.is_verified and confirm_column.button("Confirm", key=f"verify-{contact.id}", use_container_width=True):
                     update_contact(session, contact, {"is_verified": True})
@@ -566,7 +897,7 @@ def show_family_tab(user_id: int) -> None:
         next_order = max([c.emergency_order or 0 for c in contacts], default=0) + 1
 
     with st.form("add_contact", clear_on_submit=True):
-        st.markdown("#### ➕ Add someone")
+        st.markdown("#### Add someone")
         name = st.text_input("Name")
         relationship = st.text_input("Relationship, for example daughter or carer")
         phone = st.text_input("UK phone number")
@@ -593,15 +924,14 @@ def show_medicines_tab(user_id: int) -> None:
                 times = ", ".join(s.time_of_day for s in medication.schedules)
                 extra = f" · {escape(medication.instructions)}" if medication.instructions else ""
                 text_column.markdown(
-                    row(f"💊 {escape(medication.name)}", f"{escape(medication.dose)}{extra} · ⏰ {times}"),
-                    unsafe_allow_html=True,
+                    row(escape(medication.name), f"{escape(medication.dose)}{extra} · {times}"), unsafe_allow_html=True
                 )
                 if button_column.button("Stop", key=f"stop-{medication.id}", use_container_width=True):
                     stop_medication(session, medication)
                     st.rerun()
 
     with st.form("add_medicine", clear_on_submit=True):
-        st.markdown("#### ➕ Add a medicine")
+        st.markdown("#### Add a medicine")
         st.caption("Copy the details exactly from the prescription label. CareConnect never changes a dose.")
         name = st.text_input("Medicine name")
         dose = st.text_input("Dose, for example 1 tablet")
@@ -623,17 +953,16 @@ def show_appointments_tab(user_id: int) -> None:
         for appointment in get_appointments(session, user_id):
             with st.container(border=True):
                 text_column, button_column = st.columns([5, 1.6], vertical_alignment="center")
-                place = f" · 📍 {escape(appointment.location)}" if appointment.location else ""
+                place = f" · {escape(appointment.location)}" if appointment.location else ""
                 text_column.markdown(
-                    row(f"📅 {escape(appointment.title)}", f"{appointment.starts_at:%A %d %B, %H:%M}{place}"),
-                    unsafe_allow_html=True,
+                    row(escape(appointment.title), f"{appointment.starts_at:%A %d %B, %H:%M}{place}"), unsafe_allow_html=True
                 )
                 if button_column.button("Remove", key=f"remove-appointment-{appointment.id}", use_container_width=True):
                     delete_appointment(session, appointment)
                     st.rerun()
 
     with st.form("add_appointment", clear_on_submit=True):
-        st.markdown("#### ➕ Add an appointment")
+        st.markdown("#### Add an appointment")
         title = st.text_input("What is it? For example GP or dentist")
         day = st.date_input("Date")
         at_time = st.time_input("Time", value=time(10, 0))
@@ -659,13 +988,13 @@ def show_shopping_tab(user_id: int) -> None:
             with st.container(border=True):
                 text_column, button_column = st.columns([5, 1.6], vertical_alignment="center")
                 amount = escape(item.quantity) if item.quantity else "No amount given"
-                text_column.markdown(row(f"🛒 {escape(item.name)}", amount), unsafe_allow_html=True)
-                if button_column.button("Bought ✓", key=f"bought-{item.id}", use_container_width=True):
+                text_column.markdown(row(escape(item.name.capitalize()), amount), unsafe_allow_html=True)
+                if button_column.button("Bought", key=f"bought-{item.id}", use_container_width=True):
                     remove_shopping_item(session, item)
                     st.rerun()
 
     with st.form("add_item", clear_on_submit=True):
-        st.markdown("#### ➕ Add to the list")
+        st.markdown("#### Add to the list")
         name = st.text_input("Item")
         quantity = st.text_input("How much? (optional)")
         if st.form_submit_button("Add to list"):
@@ -673,7 +1002,7 @@ def show_shopping_tab(user_id: int) -> None:
             if not item_name:
                 st.error("Please enter an item.")
             elif item_name in existing:
-                st.warning(f"{item_name} is already on your list.")
+                st.warning(f"{item_name} is already on the list.")
             else:
                 with SessionLocal() as session:
                     add_shopping_item(session, user_id, item_name, quantity.strip() or None)
@@ -690,10 +1019,10 @@ def show_my_day_tab(user_id: int) -> None:
         check_in = datetime.strptime(preferences.check_in_time or "20:00", "%H:%M").time()
 
         with st.form("my_day"):
-            st.markdown("#### ☀️ How I help you each day")
-            speed = st.selectbox("How fast should I speak?", speeds, index=speeds.index(preferences.speech_speed))
-            volume = st.selectbox("How loud?", volumes, index=volumes.index(preferences.volume))
-            interests = st.text_input("Things you enjoy", value=preferences.interests or "")
+            st.markdown("#### Daily routine")
+            speed = st.selectbox("Speaking speed", speeds, index=speeds.index(preferences.speech_speed))
+            volume = st.selectbox("Volume", volumes, index=volumes.index(preferences.volume))
+            interests = st.text_input("Things they enjoy", value=preferences.interests or "")
             briefing_time = st.time_input("Morning briefing time", value=briefing)
             check_in_time = st.time_input("Evening check-in time", value=check_in)
             if st.form_submit_button("Save"):
@@ -711,15 +1040,10 @@ def show_my_day_tab(user_id: int) -> None:
                 st.success("Saved.")
 
 
-def show_details_page() -> None:
-    """Show the user's details in tabs, so they can be added and changed at any time."""
-    html(
-        '<div class="cc-hero"><div class="cc-hero-title">📋 My details</div>'
-        '<div class="cc-hero-sub">Add or change anything at any time. Life changes, and so can this.</div></div>'
-    )
-    user_id = st.session_state.user_id
-    family, medicines, appointments, shopping, my_day = st.tabs(
-        ["👪 Family", "💊 Medicines", "📅 Appointments", "🛒 Shopping", "☀️ My day"]
+def show_details_tabs(user_id: int) -> None:
+    """Tabs to add or change family, medicines, appointments, shopping and the daily routine."""
+    family, medicines, appointments, shopping, routine = st.tabs(
+        ["Family", "Medicines", "Appointments", "Shopping", "Routine"]
     )
     with family:
         show_family_tab(user_id)
@@ -729,8 +1053,128 @@ def show_details_page() -> None:
         show_appointments_tab(user_id)
     with shopping:
         show_shopping_tab(user_id)
-    with my_day:
+    with routine:
         show_my_day_tab(user_id)
+
+
+# ---------- Family dashboard ----------
+
+def mark_safe(person_id: int) -> None:
+    """Close the emergency once a family member has checked on the person."""
+    with SessionLocal() as session:
+        resolve_emergencies(session, person_id)
+
+
+def show_link_form(key: str) -> None:
+    """Let a family member link to another person with an invite code."""
+    with st.form(key, clear_on_submit=True):
+        st.markdown("#### Link to someone you help")
+        code = st.text_input("Invite code", placeholder="6 letters, for example K7M2QD")
+        if st.form_submit_button("Link"):
+            with SessionLocal() as session:
+                error = redeem_invite_code(session, st.session_state.user_id, code)
+            if error:
+                st.error(error)
+            else:
+                st.session_state.is_family = True
+                st.rerun()
+
+
+def show_family_dashboard() -> None:
+    """The family member's view: how the person they help is doing, and every setting."""
+    with SessionLocal() as session:
+        people = get_people_i_help(session, st.session_state.user_id)
+
+    bar, log_out = st.columns([5, 1.3], vertical_alignment="center")
+    with bar:
+        top_bar("Family account")
+    if log_out.button("Log out", icon=":material/logout:", key="family-logout", use_container_width=True):
+        st.session_state.clear()
+        st.rerun()
+
+    if not people:
+        st.info("You are not linked to anyone yet. Ask the person you help for their invite code.")
+        show_link_form("first-link")
+        return
+
+    names = {person.id: person.preferred_name or person.name for person in people}
+    person_id = people[0].id
+    if len(people) > 1:
+        person_id = st.selectbox("Who are you checking on?", list(names), format_func=names.get)
+    name = names[person_id]
+    now = datetime.now()
+
+    with SessionLocal() as session:
+        emergency = get_open_emergency(session, person_id)
+        doses = todays_doses(session, person_id, now)
+        upcoming = [a for a in get_appointments(session, person_id) if a.starts_at > now]
+        items = get_shopping_items(session, person_id)
+        contacts = get_contacts(session, person_id)
+
+    html(f'<div class="cc-page-title">{escape(name)} today</div><div class="cc-page-sub">{now:%A %d %B %Y}</div>')
+    if emergency is not None:
+        alert, button = st.columns([4, 1.5], vertical_alignment="center")
+        alert.markdown(
+            f'<div class="cc-alert"><span class="cc-alert-icon">{icon("alert")}</span><div>'
+            f"<b>Emergency alert at {emergency.started_at:%H:%M}</b>"
+            f"<span>{escape(name)} has not said they are safe yet. Please check on them now.</span></div></div>",
+            unsafe_allow_html=True,
+        )
+        button.button("Mark as safe", icon=":material/check:", key="mark-safe", on_click=mark_safe,
+                      args=(person_id,), use_container_width=True)
+
+    taken = sum(1 for d in doses if d["status"] == "taken")
+    missed = sum(1 for d in doses if d["status"] in ("missed", "waiting"))
+    tablets_card = card("pill", "Tablets today", f"{taken} of {len(doses)} taken",
+                        f"{missed} not confirmed" if missed else "All on track")
+    if upcoming:
+        next_card = card("calendar", "Next appointment", f"{upcoming[0].starts_at:%a %d %b, %H:%M}", upcoming[0].title)
+    else:
+        next_card = card("calendar", "Next appointment", "Nothing booked", "Add one in Appointments")
+    shopping_card = card("cart", "Shopping list", f"{len(items)} items",
+                         ", ".join(i.name for i in items[:3]) or "Empty")
+    safety_card = card("shield", "Safety", "Alert open" if emergency else "No alerts",
+                       f"{sum(1 for c in contacts if c.emergency_order)} emergency contacts")
+    html(f'<div class="cc-grid">{tablets_card}{next_card}{shopping_card}{safety_card}</div>')
+
+    today_tab, history_tab, family, medicines, appointments, shopping, routine, link = st.tabs(
+        ["Today", "History", "Family", "Medicines", "Appointments", "Shopping", "Routine", "Link someone"]
+    )
+    with today_tab:
+        if not doses:
+            st.caption("No tablets saved yet. Add them in the Medicines tab.")
+        for dose in doses:
+            status = {
+                "taken": chip(f"Taken {dose['confirmed_at']:%H:%M}" if dose["confirmed_at"] else "Taken", "ok"),
+                "waiting": chip("Due, not confirmed", "warn"),
+                "missed": chip("Missed", "bad"),
+                "later": chip("Later today", "plain"),
+            }[dose["status"]]
+            with st.container(border=True):
+                st.markdown(row(f"{escape(dose['time'])}  {escape(dose['name'])}", escape(dose["dose"]), status),
+                            unsafe_allow_html=True)
+    with history_tab:
+        with SessionLocal() as session:
+            history = recent_dose_history(session, person_id)
+        if not history:
+            st.caption("No tablet records in the last 7 days.")
+        for log, medicine in history:
+            status = {"taken": chip("Taken", "ok"), "missed": chip("Missed", "bad")}.get(log.status, chip("No answer", "warn"))
+            when = f" · confirmed {log.confirmed_at:%H:%M}" if log.confirmed_at else ""
+            with st.container(border=True):
+                st.markdown(row(escape(medicine), f"{log.due_at:%a %d %b, %H:%M}{when}", status), unsafe_allow_html=True)
+    with family:
+        show_family_tab(person_id)
+    with medicines:
+        show_medicines_tab(person_id)
+    with appointments:
+        show_appointments_tab(person_id)
+    with shopping:
+        show_shopping_tab(person_id)
+    with routine:
+        show_my_day_tab(person_id)
+    with link:
+        show_link_form("more-links")
 
 
 # ---------- Main ----------
@@ -743,21 +1187,11 @@ if not logged_in:
         show_signup_page()
     else:
         show_home_page()
+elif st.session_state.get("is_family"):
+    show_family_dashboard()
+elif needs_setup(st.session_state.user_id):
+    show_setup()
+elif st.session_state.get("screen") == "details":
+    show_details_page()
 else:
-    with st.sidebar:
-        html(
-            '<div class="cc-brand">💙 CareConnect</div>'
-            f'<div class="cc-user">👤 Logged in as <b>{escape(st.session_state.user_name)}</b></div>'
-        )
-        page = st.radio("Go to", PAGES, key="page", label_visibility="collapsed")
-        show_reminders()
-        if st.button("Log out", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
-
-    if page == PAGES[0]:
-        show_today_page()
-    elif page == PAGES[1]:
-        show_talk_page()
-    else:
-        show_details_page()
+    show_simple_home()

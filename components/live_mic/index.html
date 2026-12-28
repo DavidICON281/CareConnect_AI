@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Plus Jakarta Sans", system-ui, "Segoe UI", sans-serif; background: transparent; text-align: center; }
+  #mic { width: 150px; height: 150px; border-radius: 50%; border: none; cursor: pointer; margin: 22px auto 16px;
+         background: #0F766E; box-shadow: 0 0 0 14px #E6F2F1; display: flex; align-items: center; justify-content: center;
+         transition: background .2s; }
+  #mic:hover { background: #0B5F59; }
+  #mic.listening { background: #B42318; animation: pulse 1.4s infinite; }
+  #mic svg { width: 64px; height: 64px; fill: #FFFFFF; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(180,35,24,.45); } 70% { box-shadow: 0 0 0 26px rgba(180,35,24,0); }
+                     100% { box-shadow: 0 0 0 0 rgba(180,35,24,0); } }
+  #status { font-size: 17px; color: #5E6B6B; min-height: 24px; }
+  #live { font-size: 22px; line-height: 1.45; color: #13201F; font-weight: 600; min-height: 34px; margin: 10px 8px 6px; }
+  #live .soft { color: #8A9696; font-weight: 500; }
+</style>
+</head>
+<body>
+<button id="mic" aria-label="Tap to speak">
+  <svg viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+</button>
+<div id="status">Tap the microphone and speak.</div>
+<div id="live"></div>
+<script>
+// Talk to Streamlit using its component messages.
+function toStreamlit(type, data) { window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*"); }
+function setHeight() { toStreamlit("streamlit:setFrameHeight", { height: document.body.scrollHeight + 10 }); }
+
+const micButton = document.getElementById("mic");
+const statusText = document.getElementById("status");
+const liveText = document.getElementById("live");
+const SILENCE_MS = 2000;   // stop listening after 2 seconds of quiet
+const CLEAR_AFTER_MS = 1500;   // clear the words shortly after they are sent
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recogniser = null, listening = false, finalText = "", silenceTimer = null;
+
+function showWords(done, soft) {
+  liveText.innerHTML = "";
+  liveText.append(document.createTextNode(done));
+  if (soft) { const s = document.createElement("span"); s.className = "soft"; s.textContent = " " + soft; liveText.append(s); }
+  setHeight();
+}
+
+function send(text) {
+  // A new id each time, so the same words said twice are still sent twice.
+  toStreamlit("streamlit:setComponentValue", { value: { text: text, id: Date.now() }, dataType: "json" });
+}
+
+function stopListening() {
+  clearTimeout(silenceTimer);
+  if (recogniser && listening) recogniser.stop();
+}
+
+function startListening() {
+  finalText = "";
+  showWords("", "");
+  recogniser = new Recognition();
+  recogniser.lang = "en-GB";
+  recogniser.continuous = true;
+  recogniser.interimResults = true;
+
+  recogniser.onstart = () => { listening = true; micButton.classList.add("listening");
+                              statusText.textContent = "Listening… I'll stop when you finish."; };
+  recogniser.onresult = (event) => {
+    let soft = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const words = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalText += words + " "; else soft += words;
+    }
+    showWords(finalText.trim(), soft.trim());
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(stopListening, SILENCE_MS);
+  };
+  recogniser.onerror = (event) => {
+    if (event.error === "not-allowed") statusText.textContent = "Please allow the microphone in your browser.";
+    else if (event.error === "no-speech") statusText.textContent = "I didn't hear anything. Tap and try again.";
+    else statusText.textContent = "Sorry, the microphone stopped. Tap and try again.";
+  };
+  recogniser.onend = () => {
+    listening = false;
+    micButton.classList.remove("listening");
+    const text = (finalText || liveText.textContent).trim();
+    if (text) {
+      statusText.textContent = "Got it. One moment…";
+      send(text);
+      setTimeout(() => {
+        if (listening) return;   // the user has already started speaking again
+        finalText = "";
+        showWords("", "");
+        statusText.textContent = "Tap the microphone and speak.";
+      }, CLEAR_AFTER_MS);
+    }
+    else if (!statusText.textContent.startsWith("Please") && !statusText.textContent.startsWith("I didn't"))
+      statusText.textContent = "Tap the microphone and speak.";
+  };
+  recogniser.start();
+}
+
+if (!Recognition) {
+  micButton.disabled = true;
+  micButton.style.opacity = "0.4";
+  statusText.textContent = "Voice needs Google Chrome. You can type your message below.";
+} else {
+  micButton.addEventListener("click", () => (listening ? stopListening() : startListening()));
+}
+
+window.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "streamlit:render") {
+    statusText.textContent = listening ? statusText.textContent : (Recognition ? "Tap the microphone and speak." : statusText.textContent);
+    setHeight();
+  }
+});
+toStreamlit("streamlit:componentReady", { apiVersion: 1 });
+setHeight();
+</script>
+</body>
+</html>

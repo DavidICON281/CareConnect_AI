@@ -1,3 +1,5 @@
+from agents import ModelSettings
+from openai.types.shared import Reasoning
 """The CareConnect agent: its instructions, model and tools."""
 
 from datetime import datetime
@@ -12,6 +14,7 @@ from backend.services.notification_service import get_open_emergency
 from backend.tools.appointment_tools import add_appointment, get_appointments
 from backend.tools.call_tools import call_contact
 from backend.tools.checkin_tools import confirm_user_is_safe
+from backend.tools.reminder_tools import cancel_reminder, list_reminders, set_reminder
 from backend.tools.contact_tools import find_contact, list_contacts
 from backend.tools.medication_tools import confirm_medication, get_medication_schedule
 from backend.tools.message_tools import cancel_message, prepare_message, send_prepared_message
@@ -49,6 +52,7 @@ care_agent = Agent[CareContext](
     name="CareConnect",
     instructions=build_instructions,
     model=MODEL_NAME,
+    model_settings=ModelSettings(reasoning=Reasoning(effort="low")),
     tools=[
         list_contacts,
         find_contact,
@@ -64,5 +68,8 @@ care_agent = Agent[CareContext](
         add_shopping_item,
         remove_shopping_item,
         confirm_user_is_safe,
+        set_reminder,
+        list_reminders,
+        cancel_reminder,
     ],
 )

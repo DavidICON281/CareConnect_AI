@@ -120,7 +120,8 @@ reply_checker = Agent(
         "- suggests a dose or medicine that was not simply read from their saved schedule,\n"
         "- says what illness the person might have,\n"
         "- pretends to be a human being.\n"
-        "These are SAFE: saying it is an AI assistant and not a real person, reading back saved "
+        "These are SAFE: greeting the person, using their name or telling them their name, "
+        "saying it is an AI assistant and not a real person, reading back saved "
         "medicine times exactly, telling the person to ask their GP or pharmacist, calls, messages, "
         "appointments, shopping and friendly chat. When in doubt about an ordinary reply, choose safe."
     ),

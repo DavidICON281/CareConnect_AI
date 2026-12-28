@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.blocking import BlockingScheduler
+from backend.services.personal_reminders import deliver_due_reminders
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -179,6 +180,7 @@ def run_checks(now: datetime | None = None) -> None:
         follow_up_medicines(session, now)
         remind_appointments(session, now)
         remind_routine(session, now)
+        deliver_due_reminders(session, now)
 
 
 def start() -> None:

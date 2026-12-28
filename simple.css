@@ -1,0 +1,202 @@
+/* ---------- Logged-in screens: clean, calm and readable ---------- */
+.stApp:has(.cc-appbar) { background: #F4F6F6; }
+[data-testid="stSidebarCollapsedControl"], [data-testid="stSidebar"] { display: none !important; }
+.stApp:has(.cc-hello) .block-container { max-width: 860px; padding-top: 1.2rem; }
+.stApp:has(.cc-page-title) .block-container { max-width: 1120px; padding-top: 1.2rem; }
+
+/* App bar */
+.cc-appbar { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 22px; }
+.cc-appbar-logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem !important; color: #13201F !important; }
+.cc-logo-mark { width: 34px; height: 34px; border-radius: 10px; background: #0F766E; color: #FFFFFF !important;
+  display: flex; align-items: center; justify-content: center; }
+.cc-appbar-right { display: flex; align-items: center; gap: 12px; color: #5E6B6B !important; font-size: 1rem !important; }
+.cc-appbar-right span { color: #5E6B6B !important; font-size: 1rem !important; }
+.cc-avatar { width: 40px; height: 40px; border-radius: 50%; background: #E6F2F1; color: #0F766E !important;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; }
+
+/* Greeting and page titles */
+.cc-hello { font-size: 2.3rem !important; font-weight: 700; color: #13201F !important; letter-spacing: -0.02em; margin-bottom: 20px; }
+.cc-page-title { font-size: 2rem !important; font-weight: 700; color: #13201F !important; letter-spacing: -0.02em; }
+.cc-page-sub { font-size: 1.05rem !important; color: #5E6B6B !important; margin: 2px 0 20px; }
+
+/* Reminder */
+.cc-reminder-card { display: flex; gap: 16px; align-items: flex-start; background: #FFFFFF; border: 1px solid #E3E8E8;
+  border-left: 4px solid #0F766E; border-radius: 16px; padding: 18px 20px; margin-bottom: 16px; }
+.cc-reminder-icon { color: #0F766E !important; margin-top: 3px; }
+.cc-reminder-label { font-size: 0.85rem !important; font-weight: 600; color: #0F766E !important; text-transform: uppercase; letter-spacing: 0.06em; }
+.cc-reminder-text { font-size: 1.3rem !important; font-weight: 600; color: #13201F !important; line-height: 1.4; margin-top: 2px; }
+
+/* Voice card */
+.st-key-voice-card { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important; border-radius: 16px !important;
+  box-shadow: none !important; padding: 18px 20px !important; margin-bottom: 16px; backdrop-filter: none; text-align: center; }
+.cc-voice-title { font-size: 1.35rem !important; font-weight: 700; color: #13201F !important; }
+.cc-voice-sub { font-size: 1.05rem !important; color: #5E6B6B !important; margin-bottom: 8px; }
+@keyframes cc-pulse { 0% { box-shadow: 0 0 0 0 rgba(180,35,24,0.45); } 70% { box-shadow: 0 0 0 26px rgba(180,35,24,0); }
+  100% { box-shadow: 0 0 0 0 rgba(180,35,24,0); } }
+.cc-said { font-size: 1.05rem !important; color: #5E6B6B !important; margin: 16px 0 8px; text-align: left; }
+.cc-answer { background: #F0F7F6; border-radius: 14px; padding: 16px 18px; margin-bottom: 8px; text-align: left; }
+.cc-answer-label { font-size: 0.85rem !important; font-weight: 600; color: #0F766E !important; text-transform: uppercase; letter-spacing: 0.06em; }
+.cc-answer-text { font-size: 1.35rem !important; line-height: 1.5; color: #13201F !important; margin-top: 4px; }
+
+/* Buttons on logged-in screens: solid, flat, no gradients */
+.stApp:has(.cc-appbar) .stButton button, .stApp:has(.cc-appbar) .stFormSubmitButton button {
+  background: #0F766E; color: #FFFFFF; border: none; border-radius: 12px; box-shadow: none; transform: none; font-weight: 600; }
+.stApp:has(.cc-appbar) .stButton button:hover, .stApp:has(.cc-appbar) .stFormSubmitButton button:hover {
+  background: #0B5F59; transform: none; box-shadow: none; }
+
+/* Call my family and Get help now */
+.st-key-big-call button, .stApp:has(.cc-hello) .st-key-sos button {
+  min-height: 4.8rem; justify-content: center; padding: 0 24px; border-radius: 16px; margin-top: 22px; }
+.st-key-big-call button { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important; }
+.st-key-big-call button:hover { background: #F0F7F6 !important; border-color: #0F766E !important; }
+.st-key-big-call button p { color: #13201F !important; font-size: 1.35rem !important; font-weight: 600; }
+.st-key-big-call button span { color: #0F766E !important; font-size: 1.7rem !important; }
+.stApp:has(.cc-hello) .st-key-sos button { background: #B42318 !important; }
+.stApp:has(.cc-hello) .st-key-sos button:hover { background: #912018 !important; }
+.stApp:has(.cc-hello) .st-key-sos button p { font-size: 1.35rem !important; font-weight: 600; }
+
+/* Panels */
+.cc-panel-title { font-size: 1.45rem !important; font-weight: 700; color: #13201F !important; margin: 24px 0 10px; }
+.cc-panel-text { font-size: 1.1rem !important; color: #3F4B4B !important; line-height: 1.6; margin-bottom: 12px; }
+.stApp:has(.cc-appbar) [data-testid="stVerticalBlockBorderWrapper"] { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important;
+  border-radius: 16px !important; box-shadow: none !important; backdrop-filter: none; }
+[class*="st-key-take-"] button { min-height: 3.6rem; font-size: 1.15rem; }
+[class*="st-key-take-"] button p { white-space: nowrap; }
+.stApp:has(.cc-hello) [class*="st-key-call-"] button { min-height: 4.4rem; justify-content: flex-start; padding: 0 22px;
+  background: #FFFFFF !important; border: 1px solid #E3E8E8 !important; }
+.stApp:has(.cc-hello) [class*="st-key-call-"] button p { color: #13201F !important; font-size: 1.25rem !important; }
+.stApp:has(.cc-hello) [class*="st-key-call-"] button span { color: #0F766E !important; }
+.cc-code { font-size: 2.6rem !important; font-weight: 700; letter-spacing: 0.35em; color: #13201F !important; text-align: center;
+  background: #FFFFFF; border: 1px solid #E3E8E8; border-radius: 16px; padding: 18px; margin: 14px 0 6px; font-family: ui-monospace, monospace !important; }
+
+/* Status labels */
+.cc-chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.85rem !important; font-weight: 600; margin-left: 8px; }
+.stApp:has(.cc-appbar) p > .cc-chip:first-child { margin-left: 0; }
+.cc-chip-ok { background: #ECFDF3; color: #067647 !important; }
+.cc-chip-warn { background: #FFFAEB; color: #B54708 !important; }
+.cc-chip-bad { background: #FEF3F2; color: #B42318 !important; }
+.cc-chip-plain { background: #F2F4F4; color: #5E6B6B !important; }
+.cc-chip-blue { background: #EEF2FF; color: #4338CA !important; }
+
+/* Small text buttons */
+[class*="st-key-small-"] button { background: transparent !important; border: none !important; margin-top: 24px; }
+[class*="st-key-small-"] button p, [class*="st-key-small-"] button span { color: #0F766E !important; font-weight: 600; }
+[class*="st-key-small-"] button:hover { background: #E6F2F1 !important; }
+
+/* Secondary buttons */
+.stApp:has(.cc-appbar) [class*="st-key-remove-"] button, .stApp:has(.cc-appbar) [class*="st-key-stop-"] button {
+  background: #FFFFFF; border: 1px solid #F3C6C2; }
+.stApp:has(.cc-appbar) [class*="st-key-remove-"] button p, .stApp:has(.cc-appbar) [class*="st-key-stop-"] button p { color: #B42318 !important; }
+.stApp:has(.cc-appbar) [class*="st-key-bought-"] button, .stApp:has(.cc-appbar) [class*="st-key-verify-"] button {
+  background: #FFFFFF; border: 1px solid #CFE3E0; }
+.stApp:has(.cc-appbar) [class*="st-key-bought-"] button p, .stApp:has(.cc-appbar) [class*="st-key-verify-"] button p { color: #0F766E !important; }
+.stApp:has(.cc-appbar) [class*="st-key-remove-"] button p, .stApp:has(.cc-appbar) [class*="st-key-stop-"] button p,
+.stApp:has(.cc-appbar) [class*="st-key-bought-"] button p, .stApp:has(.cc-appbar) [class*="st-key-verify-"] button p { white-space: nowrap; }
+.st-key-family-logout button { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important; }
+.st-key-family-logout button p, .st-key-family-logout button span { color: #13201F !important; white-space: nowrap; }
+
+/* Summary cards */
+.stApp:has(.cc-appbar) .cc-grid { gap: 16px; margin-bottom: 24px; }
+.stApp:has(.cc-appbar) .cc-card { background: #FFFFFF; border: 1px solid #E3E8E8; border-radius: 16px; box-shadow: none; padding: 18px 20px; }
+.stApp:has(.cc-appbar) .cc-card:hover { transform: none; }
+.cc-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.cc-card-icon { width: 36px; height: 36px; border-radius: 10px; background: #E6F2F1; color: #0F766E !important;
+  display: flex; align-items: center; justify-content: center; }
+.stApp:has(.cc-appbar) .cc-title { font-size: 0.9rem !important; text-transform: none; letter-spacing: 0; color: #5E6B6B !important; font-weight: 600; }
+.stApp:has(.cc-appbar) .cc-main { font-size: 1.35rem !important; font-weight: 700; color: #13201F !important; }
+.stApp:has(.cc-appbar) .cc-sub { font-size: 0.95rem !important; color: #5E6B6B !important; }
+
+/* Tabs: simple underline, like most apps */
+.stApp:has(.cc-appbar) [data-testid="stTab"] { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 4px !important;
+  margin-right: 22px; border-bottom: 2px solid transparent; }
+.stApp:has(.cc-appbar) [data-testid="stTab"] p { font-size: 1rem !important; font-weight: 600; color: #5E6B6B !important; }
+.stApp:has(.cc-appbar) [data-testid="stTab"][aria-selected="true"] { background: transparent !important; border-bottom-color: #0F766E; }
+.stApp:has(.cc-appbar) [data-testid="stTab"][aria-selected="true"] p { color: #0F766E !important; }
+.stApp:has(.cc-appbar) [data-baseweb="tab-list"] { border-bottom: 1px solid #E3E8E8; }
+
+/* Rows in lists */
+.stApp:has(.cc-appbar) .cc-row-title { font-size: 1.1rem !important; font-weight: 700; color: #13201F !important; }
+.stApp:has(.cc-appbar) .cc-row-sub { font-size: 0.98rem !important; color: #5E6B6B !important; margin-top: 2px; }
+.stApp:has(.cc-appbar) [data-testid="stForm"] { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important;
+  border-radius: 16px !important; box-shadow: none; backdrop-filter: none; }
+.stApp:has(.cc-appbar) h4 { font-weight: 700 !important; color: #13201F !important; }
+
+/* Emergency alert for the family */
+.cc-alert { display: flex; gap: 14px; align-items: flex-start; background: #FEF3F2; border: 1px solid #FECDCA; border-radius: 14px;
+  padding: 16px 18px; margin-bottom: 16px; }
+.cc-alert-icon { color: #B42318 !important; margin-top: 2px; }
+.cc-alert b { display: block; color: #912018 !important; font-size: 1.05rem !important; }
+.cc-alert span { color: #912018 !important; font-size: 1rem !important; }
+.st-key-mark-safe button { background: #067647 !important; }
+
+/* The voice still plays, but its player bar stays out of the way */
+.stApp:has(.cc-appbar) [data-testid="stAudio"] { height: 0; overflow: hidden; opacity: 0; margin: 0; }
+.stApp:has(.cc-appbar) [data-testid="stBottom"] > div { background: #F4F6F6 !important; }
+.stApp:has(.cc-appbar) [data-testid="stChatInput"] > div { background: #FFFFFF !important; }
+
+/* The big round microphone: green, and red while listening */
+.st-key-mic { display: flex; justify-content: center; }
+.st-key-mic iframe { width: 150px !important; height: 150px !important; border-radius: 50%; background: #0F766E;
+  box-shadow: 0 0 0 14px #E6F2F1; border: none !important; margin: 26px auto 18px; display: block; transition: box-shadow .2s; }
+.st-key-mic iframe.cc-recording { animation: cc-pulse 1.4s infinite; }
+.st-key-voice-card [data-testid="stElementContainer"]:has(iframe[title="st.iframe"]) { display: none; }
+.cc-mic-state { font-size: 1.05rem !important; color: #5E6B6B !important; margin-top: 6px; }
+
+/* Today list */
+.cc-section { display: flex; justify-content: space-between; align-items: baseline; margin: 26px 0 10px; }
+.cc-section-title { font-size: 1.5rem !important; font-weight: 700; color: #13201F !important; }
+.cc-section-count { font-size: 1rem !important; color: #5E6B6B !important; }
+.st-key-today-list { background: #FFFFFF !important; border: 1px solid #E3E8E8 !important; border-radius: 16px !important; padding: 4px 18px !important; }
+.st-key-today-list [data-testid="stHorizontalBlock"] { padding: 14px 0; border-bottom: 1px solid #EEF1F1; }
+.st-key-today-list [data-testid="stHorizontalBlock"]:last-of-type { border-bottom: none; }
+.cc-time { font-size: 1.25rem !important; font-weight: 700; color: #13201F !important; white-space: nowrap; }
+.cc-row-icon { width: 46px; height: 46px; border-radius: 12px; background: #E6F2F1; color: #0F766E !important;
+  display: flex; align-items: center; justify-content: center; flex: none; }
+.cc-row-icon-blue { background: #EEF2FF; color: #4338CA !important; }
+.cc-item-title { font-size: 1.25rem !important; font-weight: 700; color: #13201F !important; }
+.cc-item-sub { font-size: 1rem !important; color: #5E6B6B !important; margin-top: 2px; }
+.cc-right { text-align: right; }
+.cc-right .cc-chip { margin-left: 0; font-size: 0.9rem !important; padding: 5px 12px; }
+.cc-empty { font-size: 1.15rem !important; color: #5E6B6B !important; padding: 16px 0; }
+.cc-coming { display: flex; gap: 16px; align-items: center; background: #FFFFFF; border: 1px solid #E3E8E8; border-radius: 16px; padding: 18px 20px; }
+
+/* Bigger typing box */
+.stApp:has(.cc-hello) [data-testid="stChatInput"] textarea { font-size: 1.3rem !important; min-height: 3.4rem; padding-top: 14px; }
+.stApp:has(.cc-hello) [data-testid="stChatInput"] { border-radius: 16px; }
+.stApp:has(.cc-hello) [data-testid="stChatInput"] button { width: 48px; height: 48px; background: #0F766E; border-radius: 12px; }
+.stApp:has(.cc-hello) [data-testid="stChatInput"] button svg { color: #FFFFFF; fill: #FFFFFF; }
+
+/* First-time setup */
+.cc-progress { height: 8px; background: #E3E8E8; border-radius: 999px; overflow: hidden; margin-bottom: 22px; }
+.cc-progress div { height: 100%; background: #0F766E; border-radius: 999px; }
+.st-key-setup-next button { min-height: 3.6rem; font-size: 1.15rem; margin-top: 18px; }
+.st-key-small-skip button { margin-top: 18px !important; }
+.st-key-small-back button { margin-top: 0 !important; justify-content: flex-start; padding-left: 0; }
+/* Big round microphone (built-in recorder) */
+.st-key-voice-card [data-testid="stAudioInput"] { background: transparent; border: none; padding: 0; }
+.st-key-voice-card [data-testid="stAudioInput"] > div:last-child { display: flex; flex-direction: column; align-items: center;
+  gap: 14px; background: transparent !important; border: none !important; padding: 22px 0 6px; height: auto; }
+.st-key-voice-card [data-testid="stElementToolbar"],
+.st-key-voice-card [data-testid="stAudioInput"] > div:last-child > div:has([data-testid="stAudioInputWaveSurfer"]),
+.st-key-voice-card button[aria-label="Play"], .st-key-voice-card button[aria-label="Pause"] { display: none !important; }
+.st-key-voice-card [data-testid="stAudioInput"] > div:last-child > div:has(> [data-testid="stAudioInputActionButton"]) {
+  width: auto; height: auto; flex: none; }
+.st-key-voice-card [data-testid="stAudioInputActionButton"] { width: 150px; height: 150px; min-width: 150px; min-height: 150px;
+  flex: none; padding: 0; border-radius: 50%; background: #0F766E !important; color: #FFFFFF !important;
+  box-shadow: 0 0 0 14px #E6F2F1; transition: background .2s; }
+.st-key-voice-card [data-testid="stAudioInputActionButton"]:hover { background: #0B5F59 !important; }
+.st-key-voice-card [data-testid="stAudioInputActionButton"] svg { width: 66px; height: 66px; color: #FFFFFF !important; fill: #FFFFFF; }
+.st-key-voice-card button[aria-label="Stop recording"], .st-key-voice-card button[aria-label="Stop recording"]:hover {
+  background: #B42318 !important; animation: cc-pulse 1.4s infinite; }
+.st-key-voice-card [data-testid="stAudioInputWaveformTimeCode"] { font-size: 1.15rem !important; color: #5E6B6B !important;
+  font-family: inherit !important; background: transparent !important; }
+
+/* Personal reminders in the Today list */
+.cc-row-icon-amber { background: #FFFAEB; color: #B54708 !important; }
+
+/* Reminder alarm pop-up */
+.cc-alarm-text { font-size: 1.9rem !important; font-weight: 700; color: #13201F !important; line-height: 1.35; margin: 6px 0 18px; }
+[role="dialog"] { border-radius: 20px !important; border-top: 6px solid #B54708 !important; }
+[role="dialog"] h2, [role="dialog"] [data-testid="stHeading"] * { color: #B54708 !important; font-size: 1.1rem !important; text-transform: uppercase; letter-spacing: 0.06em; }
+.st-key-alarm-ok button { min-height: 4rem; font-size: 1.3rem !important; background: #0F766E !important; color: #FFFFFF !important; border-radius: 14px !important; }
+.st-key-alarm-ok button p { font-size: 1.3rem !important; color: #FFFFFF !important; }
