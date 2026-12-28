@@ -80,6 +80,17 @@ def ensure_demo_data() -> None:
     if empty:
         seed_demo_data()
 
+    # Keep the demo account's password in step with the private setting, if one is set.
+    private_password = os.getenv("MARGARET_PASSWORD", "")
+    if private_password:
+        from backend.safety.permissions import hash_password, verify_password
+
+        with SessionLocal() as session:
+            margaret = session.scalar(select(User).where(User.email == "margaret@demo.careconnect"))
+            if margaret is not None and not verify_password(private_password, margaret.password_hash):
+                margaret.password_hash = hash_password(private_password)
+                session.commit()
+
 
 ensure_demo_data()
 
