@@ -4,6 +4,8 @@
 
 > **About this project.** I designed and built CareConnect myself as a **real product**: a voice assistant that helps older adults live more independently and gives their families peace of mind. This version is a **working prototype** with fictional demo data. I'm looking for **partners, sponsors and organisations** who share this vision and want to help take it further, from a funded pilot to a full product. It is not a medical device and does not give medical advice. In an emergency, always call 999.
 
+**🌐 Try it online: [careconnect-ai.streamlit.app](https://careconnect-ai.streamlit.app)** (demo mode)
+
 ![Home screen](docs/screenshots/home.png)
 
 | The older person's screen | Family dashboard |
