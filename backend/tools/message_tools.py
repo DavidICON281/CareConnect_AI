@@ -1,5 +1,7 @@
 """Agent tools for preparing, approving and sending text messages to the user's contacts."""
 
+import unicodedata
+
 from agents import RunContextWrapper, function_tool
 
 from backend.database.connection import SessionLocal
@@ -11,36 +13,53 @@ from backend.database.queries import (
 )
 from backend.memory.session import CareContext
 from backend.services.sms_service import send_sms
+from backend.services.telegram_service import send_telegram
+
+
+def is_english_text(text: str) -> bool:
+    """True when every letter in the text is a Latin (English) letter. Numbers, emoji and punctuation are fine."""
+    return all("LATIN" in unicodedata.name(character, "") for character in text if character.isalpha())
 
 
 @function_tool
 def prepare_message(ctx: RunContextWrapper[CareContext], contact_id: int, text: str) -> str:
-    """Write a text message to one of the user's contacts and save it as a draft. Nothing is sent yet.
+    """Write a NEW text message to one of the user's contacts and save it as a draft. Nothing is sent yet.
+
+    Use this only when the user asks to send a new message. If a draft is already waiting and
+    the user says "yes", "send it" or similar, do NOT call this again: call send_prepared_message
+    with that draft's number instead.
 
     First use find_contact to get the contact id. After this, read the exact message back to
     the user and ask whether to send it.
 
     Args:
         contact_id: The contact id returned by find_contact.
-        text: The full message, short and friendly, written in the user's voice.
+        text: The full message in British English only, short and friendly, written in the user's voice.
     """
+    message = text.strip()
+    if not is_english_text(message):
+        return "Write the message again using English words only, then read it to the user."
+
     with SessionLocal() as session:
         contact = get_contact(session, ctx.context.user_id, contact_id)
         if contact is None:
             return "That contact was not found. Use find_contact to look the person up first."
         if not contact.is_verified:
             return f"{contact.name}'s number has not been verified yet, so a message cannot be sent."
-        draft = create_message_draft(session, ctx.context.user_id, contact.id, text.strip())
+        draft = create_message_draft(session, ctx.context.user_id, contact.id, message)
 
     return (
         f"Draft {draft.id} saved but NOT sent. Read this exact message to the user and ask "
-        f'if they want to send it to {contact.name}: "{draft.body}"'
+        f'if they want to send it to {contact.name}: "{draft.body}". '
+        f"If they say yes, call send_prepared_message with draft_id={draft.id}."
     )
 
 
 @function_tool
 def send_prepared_message(ctx: RunContextWrapper[CareContext], draft_id: int) -> str:
-    """Send a draft message, but only after the user has clearly said yes in their latest reply.
+    """Send the waiting draft message after the user has clearly said yes in their latest reply.
+
+    Use the draft number from the most recent prepare_message result. Do not write a new draft.
 
     Args:
         draft_id: The draft number returned by prepare_message.
@@ -57,7 +76,11 @@ def send_prepared_message(ctx: RunContextWrapper[CareContext], draft_id: int) ->
             set_message_status(session, draft, "failed")
             return "The message could not be sent because the contact is missing or not verified."
 
-        sent = send_sms(contact.phone_number, draft.body)
+        sent_by_text = send_sms(contact.phone_number, draft.body)
+        sent_by_telegram = send_telegram(
+            f"📩 Message from {ctx.context.user_name} to {contact.name}:\n\"{draft.body}\""
+        )
+        sent = sent_by_text or sent_by_telegram
         set_message_status(session, draft, "sent" if sent else "failed")
 
     if sent:
