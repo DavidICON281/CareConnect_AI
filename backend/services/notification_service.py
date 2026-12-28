@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from backend.database.connection import SessionLocal
 from backend.database.models import EmergencyEvent, FamilyContact, Notification
 from backend.database.queries import log_call
+from backend.services.call_service import safe_call
 from backend.services.sms_service import send_sms
+from backend.services.telegram_service import send_telegram
 
 
 # ---------- Messages to the user ----------
@@ -60,6 +62,7 @@ def alert_carer(session: Session, user_id: int, text: str) -> str | None:
         return None
     carer = contacts[0]
     send_sms(carer.phone_number, text)
+    send_telegram(f"💊 {text}")
     return carer.name
 
 
@@ -98,9 +101,21 @@ def start_emergency_alert(user_id: int, user_name: str) -> list[dict]:
         session.add(EmergencyEvent(user_id=user_id))
         for contact in get_emergency_contacts(session, user_id):
             send_sms(contact.phone_number, alert)
+            safe_call(contact.phone_number, alert)
             log_call(session, user_id, contact.id)
             call_list.append({"name": contact.name, "phone": contact.phone_number})
         session.commit()
+
+    if call_list:
+        people = ", then ".join(person["name"] for person in call_list)
+        calling = f"Calling {people} now."
+    else:
+        calling = "No emergency contacts are saved."
+    send_telegram(
+        f"🚨 CareConnect emergency ({datetime.now():%H:%M})\n"
+        f"{user_name} may need urgent help and has been told to call 999.\n"
+        f"{calling} Please check on them now."
+    )
 
     if not call_list:
         return []
