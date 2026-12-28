@@ -462,6 +462,23 @@ def run_async(coroutine):
     return asyncio.run_coroutine_threadsafe(coroutine, agent_event_loop()).result()
 
 
+@st.cache_resource
+def background_scheduler():
+    """Run the reminder checks every minute inside the app, for hosting that runs only one program."""
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    from backend.services.scheduler import run_checks
+
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(run_checks, "cron", second=0)
+    scheduler.start()
+    return scheduler
+
+
+if os.getenv("RUN_SCHEDULER_IN_APP", "").lower() == "true":
+    background_scheduler()
+
+
 DEMO_LIMIT_REPLY = (
     "You have reached the message limit for this online demo. Thank you for trying CareConnect! "
     "This is a self-funded personal project, so each visitor gets a limited number of messages."
