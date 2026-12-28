@@ -9,6 +9,9 @@ from html import escape
 from pathlib import Path
 
 import streamlit as st
+
+from backend.services.call_service import calls_are_enabled
+from backend.services.telegram_service import telegram_is_enabled
 import streamlit.components.v1 as components
 from audio_recorder_streamlit import audio_recorder
 from sqlalchemy import select
@@ -473,14 +476,27 @@ def send(text: str) -> None:
     st.session_state.pending = text
 
 
+CALL_DEMO_NOTE = (
+    "Demo mode: no real call is made online. In the full version, the phone opens a call to this person."
+)
+DEMO_NOTE = (
+    "Demo mode: in this online version no real phones ring and no messages are sent. "
+    "On the full version, each family member's phone rings and they get a Telegram alert."
+)
+
+
 def show_actions(actions: list[dict]) -> None:
     """Show what the phone would do, such as starting a call."""
     for action in actions:
         if action["type"] == "call":
             st.info(f"Calling {action['name']}...", icon=":material/call:")
+            if not calls_are_enabled():
+                st.caption(CALL_DEMO_NOTE)
         elif action["type"] == "emergency_calls":
             names = ", then ".join(person["name"] for person in action["contacts"])
             st.error(f"Calling {names}, until someone answers.", icon=":material/emergency:")
+            if not calls_are_enabled() and not telegram_is_enabled():
+                st.caption(DEMO_NOTE)
 
 
 # ---------- Simple home for the person using CareConnect ----------
