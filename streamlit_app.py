@@ -1,6 +1,7 @@
 """CareConnect web app: a welcoming home page, log in and sign up, a daily dashboard, voice chat and personal details."""
 
 import asyncio
+import os
 import hashlib
 import json
 import threading
@@ -461,8 +462,23 @@ def run_async(coroutine):
     return asyncio.run_coroutine_threadsafe(coroutine, agent_event_loop()).result()
 
 
+DEMO_LIMIT_REPLY = (
+    "You have reached the message limit for this online demo. Thank you for trying CareConnect! "
+    "This is a self-funded personal project, so each visitor gets a limited number of messages."
+)
+
+
 def handle_message(message: str) -> None:
     """Send the user's message to CareConnect and keep the reply for showing and speaking."""
+    limit = int(os.getenv("DEMO_MESSAGE_LIMIT", "0") or 0)
+    used = st.session_state.get("messages_used", 0)
+    if limit and used >= limit:
+        st.session_state.chat.append(("user", message))
+        st.session_state.chat.append(("assistant", DEMO_LIMIT_REPLY))
+        st.session_state.last_actions = []
+        st.session_state.to_speak = None
+        return
+    st.session_state.messages_used = used + 1
     context = CareContext(user_id=st.session_state.user_id, user_name=st.session_state.user_name)
     result = run_async(run_care_agent(context, message))
     st.session_state.chat.append(("user", message))
