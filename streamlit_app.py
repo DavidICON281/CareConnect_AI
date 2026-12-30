@@ -728,12 +728,6 @@ setInterval(styleMicrophone, 250);
 """
 
 
-def needs_recorder() -> bool:
-    """iPhone, iPad and Firefox have no reliable live speech recognition, so they record audio instead."""
-    agent = st.context.headers.get("User-Agent", "")
-    return any(name in agent for name in ("iPhone", "iPad", "Firefox"))
-
-
 def show_talk_box() -> None:
     """The big microphone: tap once and speak. It stops by itself when the user stops talking."""
     with st.container(border=True, key="voice-card"):
@@ -741,25 +735,11 @@ def show_talk_box() -> None:
             '<div class="cc-voice-title">Talk to CareConnect</div>'
             '<div class="cc-voice-sub">Tap the microphone and speak. Your words appear as you talk.</div>'
         )
-        if needs_recorder():
-            recording = st.audio_input("Tap to speak", key="mic-input", label_visibility="collapsed")
-            html('<div class="cc-mic-state">Tap to speak, then tap again when you have finished.</div>')
-            audio = recording.getvalue() if recording is not None else None
-            if audio and len(audio) > MIN_AUDIO_BYTES:
-                fingerprint = hashlib.sha256(audio).hexdigest()
-                if fingerprint != st.session_state.get("last_recording"):
-                    st.session_state.last_recording = fingerprint
-                    with st.spinner("Listening..."):
-                        message = speech_to_text(audio)
-                    if message:
-                        with st.spinner("Thinking..."):
-                            handle_message(message)
-        else:
-            heard = live_microphone(key="live-mic", default=None)
-            if heard and heard.get("id") != st.session_state.get("last_heard"):
-                st.session_state.last_heard = heard.get("id")
-                with st.spinner("Thinking..."):
-                    handle_message(heard["text"])
+        heard = live_microphone(key="live-mic", default=None)
+        if heard and heard.get("id") != st.session_state.get("last_heard"):
+            st.session_state.last_heard = heard.get("id")
+            with st.spinner("Thinking..."):
+                handle_message(heard["text"])
 
         if st.session_state.chat:
             said = st.session_state.chat[-2][1]
