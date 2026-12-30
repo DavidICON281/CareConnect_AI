@@ -115,6 +115,7 @@ This prototype shows that the core works: voice, reminders, medicines, family al
 - **"Coming up"** card for the next appointment.
 - **Personal reminders and alarms**: "Remind me…" sets a reminder; when it is due, an alarm rings every 3 seconds, a large pop-up appears, and a browser notification is shown until the person taps "OK, got it".
 - **Shopping list by voice**, with no duplicates.
+- **Letter reader**: take a photo of any letter (NHS, bills, council, bank, cards) and CareConnect explains it in plain words and reads it out loud: who it's from, what it's about, important dates, money, what to do, and a warning if it looks like a scam.
 - **Messages to family**, always read back first and sent only after "yes".
 - **"Call my family"** and a red **"Get help now"** button.
 - **My details** page and a short **first-time setup** after sign-up, to add family contacts, medicines, appointments and daily routine.
@@ -391,6 +392,7 @@ CareConnect_AI/
 - **Calls ring everyone at once.** Ringing one person at a time until someone answers needs call status updates from Twilio, which need a public web address.
 - **Voice privacy:** Chrome's speech recognition sends audio to Google. A real product would need clear consent and a speech service under its own data agreement (UK GDPR).
 - **Chrome only** for voice; other browsers can type instead.
+- **Letter reader privacy and accuracy:** photos are sent to OpenAI to be read, so a real product would need clear consent and no storage of letters. A blurry photo can be misread, so it always asks the user to check dates and amounts, and it never gives legal, financial or medical advice.
 - **The alarm rings only while the page is open** (it can be in the background). A phone app could ring even when closed.
 - **The AI checkers can be wrong.** 90 test messages is a small set; real users would say things the tests do not cover, so emergency detection must never be the only safety net.
 - **Replies are checked before they are shown, so they are not streamed** word by word. This is a deliberate choice of safety over speed.
