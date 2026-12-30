@@ -61,6 +61,7 @@ from backend.services.notification_service import (
     resolve_emergencies,
 )
 from backend.services.personal_reminders import todays_reminders
+from backend.services.letter_service import explain_letter
 from backend.services.voice_service import speech_to_text, text_to_speech
 
 Base.metadata.create_all(engine)
@@ -846,6 +847,31 @@ def go_to_screen(name: str) -> None:
     st.session_state.panel = None
 
 
+def show_letter_panel() -> None:
+    """Explain a photo of any letter in plain words, and read the explanation out loud."""
+    with st.container(border=True, key="letter-panel"):
+        html('<div class="cc-section">Read a letter</div>')
+        st.caption("Take a photo of the whole letter in good light, or choose one from your phone.")
+        photo = st.file_uploader(
+            "Photo of the letter", type=["jpg", "jpeg", "png", "webp"],
+            key="letter-photo", label_visibility="collapsed",
+        )
+        if photo is None:
+            return
+        image = photo.getvalue()
+        fingerprint = hashlib.sha256(image).hexdigest()
+        if st.session_state.get("letter_id") != fingerprint:
+            try:
+                with st.spinner("Reading the letter..."):
+                    st.session_state.letter_text = explain_letter(image, photo.type or "image/jpeg")
+            except Exception:
+                st.error("Sorry, I couldn't read that letter. Please try again with a clearer photo.")
+                return
+            st.session_state.letter_id = fingerprint
+            speak(st.session_state.letter_text.replace("**", ""))
+        st.markdown(st.session_state.letter_text)
+
+
 def show_simple_home() -> None:
     """The main screen for the older person, exactly as agreed in the design."""
     user_id = st.session_state.user_id
@@ -865,12 +891,16 @@ def show_simple_home() -> None:
     call.button("Call my family", icon=":material/call:", key="big-call", on_click=toggle_panel,
                 args=("call",), use_container_width=True)
     help_column.button("Get help now", key="sos", on_click=send, args=(HELP_MESSAGE,), use_container_width=True)
+    st.button("Read a letter", icon=":material/description:", key="big-letter", on_click=toggle_panel,
+              args=("letter",), use_container_width=True)
 
     panel = st.session_state.get("panel")
     if panel == "call":
         show_call_panel(user_id)
     elif panel == "invite":
         show_invite_panel(user_id)
+    elif panel == "letter":
+        show_letter_panel()
 
     typed = st.chat_input("Or type a message here")
     if typed:

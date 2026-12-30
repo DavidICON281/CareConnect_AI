@@ -200,3 +200,8 @@
 [role="dialog"] h2, [role="dialog"] [data-testid="stHeading"] * { color: #B54708 !important; font-size: 1.1rem !important; text-transform: uppercase; letter-spacing: 0.06em; }
 .st-key-alarm-ok button { min-height: 4rem; font-size: 1.3rem !important; background: #0F766E !important; color: #FFFFFF !important; border-radius: 14px !important; }
 .st-key-alarm-ok button p { font-size: 1.3rem !important; color: #FFFFFF !important; }
+
+/* Read a letter */
+.st-key-big-letter button { min-height: 3.6rem; font-size: 1.15rem !important; margin-top: 10px; }
+.st-key-letter-panel { background: #FFFFFF; }
+.st-key-letter-panel p { font-size: 1.15rem; line-height: 1.6; }
