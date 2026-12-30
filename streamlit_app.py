@@ -11,7 +11,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from backend.services.call_service import calls_are_enabled
+from backend.services.call_service import calls_are_enabled, to_international
 from backend.services.telegram_service import telegram_is_enabled
 from backend.services.real_alerts import real_alerts_allowed
 import streamlit.components.v1 as components
@@ -553,8 +553,15 @@ def show_actions(actions: list[dict]) -> None:
     for action in actions:
         if action["type"] == "call":
             st.info(f"Calling {action['name']}...", icon=":material/call:")
-            if not calls_are_enabled() or not real_alerts_allowed(st.session_state.user_id):
-                st.caption(CALL_DEMO_NOTE)
+            if action.get("phone"):
+                st.link_button(
+                    f"Call {action['name']} now",
+                    f"tel:{to_international(action['phone'])}",
+                    icon=":material/call:",
+                    type="primary",
+                    use_container_width=True,
+                )
+                st.caption("Tap the green button to call from your phone.")
         elif action["type"] == "emergency_calls":
             names = ", then ".join(person["name"] for person in action["contacts"])
             st.error(f"Calling {names}, until someone answers.", icon=":material/emergency:")
