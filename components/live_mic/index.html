@@ -37,6 +37,9 @@ const SILENCE_MS = 2000;   // stop listening after 2 seconds of quiet
 const CLEAR_AFTER_MS = 1500;   // clear the words shortly after they are sent
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+// iPhone and iPad use Apple's speech engine, which works best one sentence at a time.
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const NO_SPEECH_MS = 8000;   // stop if nothing is heard at all
 let recogniser = null, listening = false, finalText = "", silenceTimer = null;
 
 function showWords(done, soft) {
@@ -61,11 +64,12 @@ function startListening() {
   showWords("", "");
   recogniser = new Recognition();
   recogniser.lang = "en-GB";
-  recogniser.continuous = true;
+  recogniser.continuous = !IS_IOS;
   recogniser.interimResults = true;
 
   recogniser.onstart = () => { listening = true; micButton.classList.add("listening");
-                              statusText.textContent = "Listening… I'll stop when you finish."; };
+                              statusText.textContent = "Listening… I'll stop when you finish.";
+                              silenceTimer = setTimeout(stopListening, NO_SPEECH_MS); };
   recogniser.onresult = (event) => {
     let soft = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -79,6 +83,7 @@ function startListening() {
   recogniser.onerror = (event) => {
     if (event.error === "not-allowed") statusText.textContent = "Please allow the microphone in your browser.";
     else if (event.error === "no-speech") statusText.textContent = "I didn't hear anything. Tap and try again.";
+    else if (event.error === "service-not-allowed") statusText.textContent = "Please turn on Dictation in your phone's Settings, then try again.";
     else statusText.textContent = "Sorry, the microphone stopped. Tap and try again.";
   };
   recogniser.onend = () => {
