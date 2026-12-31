@@ -65,13 +65,20 @@ def speech_to_text(audio: bytes) -> str:
     return result.text.strip()
 
 
+SOFT_VOICE = "shimmer"
+SOFT_STYLE = (
+    "Speak softly and warmly, like a kind, patient nurse talking to an older person. "
+    "Gentle, calm and reassuring, never loud or sharp. Clear words, a light smile in the voice."
+)
+
+
 def text_to_speech(text: str, speed: str = "normal") -> bytes:
     """Turn text into spoken audio (MP3) in a natural, clear voice, at the speed the user chose."""
     response = client.audio.speech.create(
         model=TEXT_TO_SPEECH_MODEL,
-        voice=VOICE_NAME,
+        voice=SOFT_VOICE,
         input=text,
-        instructions=SPEAKING_STYLE.get(speed, SPEAKING_STYLE["normal"]),
+        instructions=SOFT_STYLE + " " + SPEAKING_STYLE.get(speed, SPEAKING_STYLE["normal"]),
         response_format="mp3",
     )
     return response.content

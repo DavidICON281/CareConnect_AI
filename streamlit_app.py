@@ -1,6 +1,7 @@
 """CareConnect web app: a welcoming home page, log in and sign up, a daily dashboard, voice chat and personal details."""
 
 import asyncio
+import base64
 import os
 import hashlib
 import json
@@ -736,13 +737,41 @@ setInterval(styleMicrophone, 250);
 """
 
 
+LISTEN_BUTTON = """
+<button id="play" style="border:1.5px solid #0F766E;background:#FFFFFF;color:#0F766E;border-radius:999px;
+  padding:9px 18px;font:700 16px 'Plus Jakarta Sans',system-ui,sans-serif;cursor:pointer">
+  &#128266; <span id="label">Listen</span></button>
+<audio id="voice" src="data:audio/mp3;base64,__AUDIO__"></audio>
+<script>
+const voice = document.getElementById("voice");
+const label = document.getElementById("label");
+document.getElementById("play").addEventListener("click", () => {
+  if (voice.paused) { voice.currentTime = 0; voice.play(); label.textContent = "Playing..."; }
+  else { voice.pause(); label.textContent = "Listen"; }
+});
+voice.addEventListener("ended", () => { label.textContent = "Listen again"; });
+</script>
+"""
+
+
+def show_listen_button() -> None:
+    """Speak a new answer by itself where the browser allows it, and always offer a Listen button.
+
+    iPhone and iPad block sound that plays by itself, so the button is how they hear the answer.
+    """
+    if st.session_state.get("to_speak"):
+        sound = text_to_speech(st.session_state.to_speak, speaking_speed())
+        st.session_state.to_speak = None
+        st.session_state.answer_audio = base64.b64encode(sound).decode("ascii")
+        st.audio(sound, format="audio/mp3", autoplay=True)
+    if st.session_state.get("answer_audio"):
+        with st.container(key="play-answer"):
+            components.html(LISTEN_BUTTON.replace("__AUDIO__", st.session_state.answer_audio), height=54)
+
+
 def show_talk_box() -> None:
     """The big microphone: tap once and speak. It stops by itself when the user stops talking."""
     with st.container(border=True, key="voice-card"):
-        html(
-            '<div class="cc-voice-title">Talk to CareConnect</div>'
-            '<div class="cc-voice-sub">Tap the microphone and speak. Your words appear as you talk.</div>'
-        )
         heard = live_microphone(key="live-mic", default=None)
         if heard and heard.get("id") != st.session_state.get("last_heard"):
             st.session_state.last_heard = heard.get("id")
@@ -757,10 +786,8 @@ def show_talk_box() -> None:
                 f'<div class="cc-answer"><div class="cc-answer-label">CareConnect</div>'
                 f'<div class="cc-answer-text">{escape(reply)}</div></div>'
             )
+            show_listen_button()
         show_actions(st.session_state.get("last_actions", []))
-    if st.session_state.get("to_speak"):
-        speak(st.session_state.to_speak)
-        st.session_state.to_speak = None
 
 
 def show_today_list(user_id: int) -> None:
@@ -779,6 +806,10 @@ def show_today_list(user_id: int) -> None:
     items.sort(key=lambda item: item[1])
 
     count = f"{len(items)} thing{'s' if len(items) != 1 else ''}"
+    st.session_state.today_total = len(items)
+    if not st.session_state.get("today_all"):
+        coming = [item for item in items if item[1] >= now.replace(minute=0, second=0, microsecond=0)]
+        items = (coming or items)[:3]
     html(f'<div class="cc-section"><span class="cc-section-title">Today</span><span class="cc-section-count">{count}</span></div>')
     with st.container(border=True, key="today-list"):
         if not items:
@@ -884,15 +915,35 @@ def show_simple_home() -> None:
     top_bar(f"{now:%A %d %B}")
     html(f'<div class="cc-hello">{greeting(now)}, {escape(st.session_state.user_name)}</div>')
     show_reminders()
+    st.button("Get help now", icon=":material/sos:", key="sos", on_click=send, args=(HELP_MESSAGE,),
+              use_container_width=True)
     show_talk_box()
-    show_today_list(user_id)
 
-    call, help_column = st.columns(2)
-    call.button("Call my family", icon=":material/call:", key="big-call", on_click=toggle_panel,
-                args=("call",), use_container_width=True)
-    help_column.button("Get help now", key="sos", on_click=send, args=(HELP_MESSAGE,), use_container_width=True)
-    st.button("Read a letter", icon=":material/description:", key="big-letter", on_click=toggle_panel,
-              args=("letter",), use_container_width=True)
+    with st.container(key="type-box"), st.form("type-form", clear_on_submit=True, border=False):
+        text_column, send_column = st.columns([6, 1], vertical_alignment="center")
+        typed = text_column.text_input("Type a message", placeholder="Type a message", label_visibility="collapsed")
+        sent = send_column.form_submit_button("", icon=":material/arrow_upward:", use_container_width=True)
+    if sent and typed.strip():
+        send(typed.strip())
+        st.rerun()
+
+    show_today_list(user_id)
+    if st.session_state.get("today_total", 0) > 3:
+        showing_all = st.session_state.get("today_all", False)
+        label = "Show less" if showing_all else f"See all {st.session_state.today_total}"
+        st.button(label, key="small-see-all", on_click=lambda: st.session_state.update(today_all=not showing_all))
+
+    with st.container(key="tiles"):
+        first, second = st.columns(2)
+        first.button("Call my family", icon=":material/call:", key="tile-call", on_click=toggle_panel,
+                     args=("call",), use_container_width=True)
+        second.button("Read a letter", icon=":material/description:", key="tile-letter", on_click=toggle_panel,
+                      args=("letter",), use_container_width=True)
+        third, fourth = st.columns(2)
+        third.button("Invite family", icon=":material/group_add:", key="tile-invite", on_click=toggle_panel,
+                     args=("invite",), use_container_width=True)
+        fourth.button("My details", icon=":material/settings:", key="tile-details", on_click=go_to_screen,
+                      args=("details",), use_container_width=True)
 
     panel = st.session_state.get("panel")
     if panel == "call":
@@ -902,18 +953,9 @@ def show_simple_home() -> None:
     elif panel == "letter":
         show_letter_panel()
 
-    typed = st.chat_input("Or type a message here")
-    if typed:
-        send(typed)
-        st.rerun()
-
-    invite, details, log_out = st.columns(3)
-    invite.button("Invite family", key="small-invite", on_click=toggle_panel, args=("invite",), use_container_width=True)
-    details.button("My details", key="small-details", on_click=go_to_screen, args=("details",), use_container_width=True)
-    if log_out.button("Log out", key="small-logout", use_container_width=True):
+    if st.button("Log out", key="small-logout"):
         st.session_state.clear()
         st.rerun()
-
 
 def show_details_page() -> None:
     """A separate page where the user adds and changes their own details at any time."""
